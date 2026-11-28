@@ -161,7 +161,9 @@ describe('the collection defines the variables', () => {
     expect(req.url.raw).toBe('{{baseUrl}}/api/data/v9.2/accounts({{acct}})');
     expect(req.body.raw).toContain('"revenue": {{amount}}');
     expect(req.body.options.raw.language).toBe('json');
-    expect(JSON.stringify(out)).not.toContain('12');
+    // The secret's value appears nowhere (the random _postman_id left out:
+    // a uuid can contain the digits).
+    expect(JSON.stringify({ ...out, info: undefined })).not.toContain('"12"');
   });
 
   it('Insomnia: {{ _.name }} references in URL, headers and body', () => {
