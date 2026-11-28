@@ -112,6 +112,8 @@ Each format's variables section gets one entry per variable used: the value for 
 
 ## 6. Capture from a response (PR 4)
 
+**As built:** `shell/SaveAsVariableButton.tsx`, a popover asking for the name (suggested from the table, `accountId` / `accountEtag`). It sets an environment variable: an existing one keeps its place and its secret flag, otherwise it's appended. On the result card it sits next to Copy ID (not after deleting a whole row); on the Headers tab it's offered for any response with an ETag, with or without Use as If-Match.
+
 - **"Save as variable"** on the result card's record id. That's `resolvedId`, which comes from the record id, the `OData-EntityId` header or the body's primary key (`views/results/WriteResultCard.tsx:167-171`). It's the issue's "created record id".
 - **The same for the ETag**, next to PR 3 of #225's **Use as If-Match**.
 - It writes an environment variable, after asking for the name.
