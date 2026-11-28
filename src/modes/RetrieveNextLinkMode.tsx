@@ -70,6 +70,7 @@ import { decodeForDisplay } from '../primitives/decodeForDisplay';
 import { readClipboardText } from '../host/pptbBridge';
 import { notify } from '../shell/dialogs';
 import { addRun, useRecentRuns } from '../state/runHistory';
+import { useResolvedState } from '../host/requestVariables';
 import { useUrlSuggest } from '../primitives/useUrlSuggest';
 
 const initialState = (): RetrieveNextLinkState => ({
@@ -153,6 +154,11 @@ export function RetrieveNextLinkMode({ themeMode }: { themeMode: ThemeMode }) {
   const type = findRequestType('retrieve-nextlink');
   const env = getEnv();
   const [state, setState] = useState(initialState);
+  // Variables (#227): `sent` has every {{name}} resolved, for validation and
+  // Execute; `shown` keeps secrets as written, for the URL bar, Code tab and
+  // run history. The editors keep `state`, placeholders and all.
+  const vars = useResolvedState(state);
+  const { sent, shown } = vars;
   const [activeNode, setActiveNode] = useState<ClauseId>('url');
   const [tab, setTab] = useState<MainTab>('builder');
   const [result, setResult] = useState<ExecResult | null>(null);
@@ -167,12 +173,18 @@ export function RetrieveNextLinkMode({ themeMode }: { themeMode: ThemeMode }) {
   const built = useMemo(
     () =>
       buildRetrieveNextLink(
-        state,
+        shown,
         (set) => allEntities.find((e) => e.entitySetName === set)?.logicalName,
       ),
-    [state, allEntities],
+    [shown, allEntities],
   );
-  const analysis = useMemo(() => analyzeNextLink(state.url, env.host), [state.url, env.host]);
+  // The execute gate checks the URL that's sent; the parsed panel shows the
+  // URL with secrets kept as {{name}} (the same parse when there are none).
+  const analysis = useMemo(() => analyzeNextLink(sent.url, env.host), [sent.url, env.host]);
+  const shownAnalysis = useMemo(
+    () => (shown.url === sent.url ? analysis : analyzeNextLink(shown.url, env.host)),
+    [analysis, shown.url, sent.url, env.host],
+  );
   // The table the shown result came from, by the entity set in the URL that
   // ran: the grid keeps its hidden columns and widths per table, and offers
   // Open in Dataverse only when it knows the table (#416).
@@ -220,15 +232,15 @@ export function RetrieveNextLinkMode({ themeMode }: { themeMode: ThemeMode }) {
   const onExecute = async () => {
     if (!analysis.ok) return;
     setLoading(true);
-    setRunUrl(state.url.trim());
-    const res = await runtime.nextLink(state, headerItemsToObject(state.headers, null));
+    setRunUrl(shown.url.trim());
+    const res = await runtime.nextLink(sent, headerItemsToObject(sent.headers, null));
     setResult(res);
     setLoading(false);
     setTab('results');
     setRecents(
       addRun({
         modeId: 'retrieve-nextlink',
-        url: state.url,
+        url: shown.url,
         method: 'GET',
         status: res.status,
         ms: res.ms,
@@ -269,11 +281,11 @@ export function RetrieveNextLinkMode({ themeMode }: { themeMode: ThemeMode }) {
           icon: ChevronRight20Regular,
           iconFilled: ChevronRight20Filled,
           label: '@odata.nextLink',
-          badge: analysis.entitySet ?? (state.url ? 'invalid' : 'empty'),
+          badge: shownAnalysis.entitySet ?? (state.url ? 'invalid' : 'empty'),
           badgeAppearance: 'ghost' as const,
           badgeColor: analysis.errors.length
             ? ('danger' as const)
-            : analysis.entitySet
+            : shownAnalysis.entitySet
               ? ('informative' as const)
               : ('subtle' as const),
           dirty: state.dirty.has('url'),
@@ -389,7 +401,7 @@ export function RetrieveNextLinkMode({ themeMode }: { themeMode: ThemeMode }) {
             </MessageBar>
           ))}
 
-          {analysis.url && analysis.ok && (
+          {shownAnalysis.url && analysis.ok && (
             <div
               style={{
                 marginTop: 16,
@@ -420,10 +432,10 @@ export function RetrieveNextLinkMode({ themeMode }: { themeMode: ThemeMode }) {
                 }}
               >
                 <span style={{ color: tokens.colorNeutralForeground3 }}>host</span>
-                <span>{analysis.host}</span>
+                <span>{shownAnalysis.host}</span>
                 <span style={{ color: tokens.colorNeutralForeground3 }}>entityset</span>
-                <span>{analysis.entitySet ?? '—'}</span>
-                {analysis.params.map((p, i) => (
+                <span>{shownAnalysis.entitySet ?? '—'}</span>
+                {shownAnalysis.params.map((p, i) => (
                   <span key={i} style={{ display: 'contents' }}>
                     <span style={{ color: tokens.colorBrandForeground1 }}>{p.key}</span>
                     <span style={{ wordBreak: 'break-all' }}>{decodeForDisplay(p.value)}</span>
@@ -442,7 +454,7 @@ export function RetrieveNextLinkMode({ themeMode }: { themeMode: ThemeMode }) {
                 <Button
                   icon={<Open20Regular />}
                   appearance="outline"
-                  onClick={() => window.open(state.url, '_blank', 'noopener')}
+                  onClick={() => window.open(sent.url, '_blank', 'noopener')}
                 >
                   Open in new tab
                 </Button>
@@ -472,13 +484,13 @@ export function RetrieveNextLinkMode({ themeMode }: { themeMode: ThemeMode }) {
       break;
   }
 
-  const headersMap = headerItemsToObject(state.headers, preferToHeaderString(state.prefer));
+  const headersMap = headerItemsToObject(shown.headers, preferToHeaderString(shown.prefer));
   const codeInputs = {
     method: 'GET',
     built,
     headers: headersMap,
     isNextLink: true,
-    rawNextLink: state.url,
+    rawNextLink: shown.url,
   };
 
   return (
@@ -506,6 +518,7 @@ export function RetrieveNextLinkMode({ themeMode }: { themeMode: ThemeMode }) {
           onExecute={onExecute}
           advisories={advisories}
           onAdvisoryFocus={(nodeId) => setActiveNode(nodeId as ClauseId)}
+          variables={vars}
         />
       }
     >

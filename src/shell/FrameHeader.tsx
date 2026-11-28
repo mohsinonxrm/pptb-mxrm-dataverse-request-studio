@@ -23,10 +23,13 @@ import {
   Database20Regular,
   Settings20Regular,
   ArrowImport20Regular,
+  BracesVariable20Regular,
 } from '@fluentui/react-icons';
 import { useStudioStyles } from '../primitives/styles';
 import { RequestTypePicker } from '../primitives/RequestTypePicker';
 import { SettingsDrawer } from './SettingsDrawer';
+import { VariablesDialog } from './VariablesDialog';
+import { useVariables } from '../host/requestVariables';
 import { usePersistedSettings } from '../host/usePersistedSettings';
 import { ScopeChip } from './ScopeChip';
 import { useAccessMode } from '../host/useAccessMode';
@@ -89,6 +92,13 @@ export function FrameHeader({
   const env = getEnv();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  // The Variables dialog (#227), also opened from the URL bar's Variables button.
+  const [variablesOpen, setVariablesOpen] = useState(false);
+  const { setOpenDialog } = useVariables();
+  useEffect(() => {
+    setOpenDialog(() => setVariablesOpen(true));
+    return () => setOpenDialog(() => {});
+  }, [setOpenDialog]);
   const [settings, updateSettings] = usePersistedSettings();
   const { accessSummary } = useAccessMode();
   // The mode picker lives here, so this is also where result cards switch
@@ -240,6 +250,9 @@ export function FrameHeader({
             <MenuItem icon={<ArrowImport20Regular />} onClick={() => setImportOpen(true)}>
               Import cURL command…
             </MenuItem>
+            <MenuItem icon={<BracesVariable20Regular />} onClick={() => setVariablesOpen(true)}>
+              Variables…
+            </MenuItem>
             <MenuItem icon={<Settings20Regular />} onClick={() => setSettingsOpen(true)}>
               Settings
             </MenuItem>
@@ -251,6 +264,7 @@ export function FrameHeader({
           <ImportCurlDialog open onClose={() => setImportOpen(false)} />
         </Suspense>
       )}
+      <VariablesDialog open={variablesOpen} onClose={() => setVariablesOpen(false)} />
       <SettingsDrawer
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}

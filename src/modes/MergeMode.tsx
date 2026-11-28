@@ -97,6 +97,7 @@ import { isRecordGuid } from '../primitives/guid';
 import { recordStatus } from '../primitives/clauseStatus';
 import { addRun, useRecentRuns } from '../state/runHistory';
 import { composeHeaderItems } from '../engine/requestHeaders';
+import { useResolvedState } from '../host/requestVariables';
 
 // ──────────────────────────────────────────────────────────────
 // Initial state
@@ -136,6 +137,26 @@ export function MergeMode({ themeMode }: { themeMode: ThemeMode }) {
   const type = findRequestType('merge');
   const draft = useModeDraft('merge', deserializeMerge, initialState);
   const [state, setState] = useState(draft.state);
+  // Variables (#227): `sent` has every {{name}} resolved, for validation and
+  // Execute; `shown` keeps secrets as written, for the URL bar, Code tab and
+  // run history. Drafts and saved requests keep `state`, placeholders and all.
+  // The two fetched rows are the records' own data, not the user's input: a
+  // `{{x}}` in a record's text isn't a placeholder, so they're left out of
+  // resolution and put back as they are.
+  const { targetSnapshot, subordinateSnapshot } = state;
+  const toResolve = useMemo(
+    () => ({ ...state, targetSnapshot: null, subordinateSnapshot: null }),
+    [state],
+  );
+  const vars = useResolvedState(toResolve);
+  const sent = useMemo(
+    () => ({ ...vars.sent, targetSnapshot, subordinateSnapshot }),
+    [vars.sent, targetSnapshot, subordinateSnapshot],
+  );
+  const shown = useMemo(
+    () => ({ ...vars.shown, targetSnapshot, subordinateSnapshot }),
+    [vars.shown, targetSnapshot, subordinateSnapshot],
+  );
   // Live-metadata subscription so child editors re-render when columns/relationships land.
   // The live table is a memo dependency below: build*() reads metadata via
   // findTable(), which is empty until the fetch lands — keying on `state`
@@ -199,11 +220,11 @@ export function MergeMode({ themeMode }: { themeMode: ThemeMode }) {
   const failedPending = pendingLookupTargets.filter((t) => failedLookupTargets.includes(t));
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const built = useMemo(() => buildMerge(state), [state, liveTable]);
+  const built = useMemo(() => buildMerge(shown), [shown, liveTable]);
   // Keyed on the pending targets too, so the body rebuilds once they load.
   const pendingKey = pendingLookupTargets.join('|');
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable / pendingKey rebuild the body once the table and lookup targets' metadata land
-  const body = useMemo(() => buildMergeBody(state), [state, liveTable, pendingKey]);
+  const body = useMemo(() => buildMergeBody(shown), [shown, liveTable, pendingKey]);
 
   // ── Live row fetches ──
   //
@@ -216,15 +237,18 @@ export function MergeMode({ themeMode }: { themeMode: ThemeMode }) {
   // tight $select; for Merge we WANT the full row because every column
   // appears in the diff table. Heavy entities (200+ columns) will take a
   // beat but it's one fetch per role per pick.
+  // The resolved ids (#227): a {{name}} that isn't a GUID isn't fetched.
+  const sentTargetId = sent.targetId;
+  const sentSubordinateId = sent.subordinateId;
   useEffect(() => {
     let cancelled = false;
-    if (!state.table || !state.targetId || !tbl || !isValidGuid(state.targetId)) {
+    if (!state.table || !sentTargetId || !tbl || !isValidGuid(sentTargetId)) {
       setState((s) => ({ ...s, targetSnapshot: null }));
       return;
     }
     if (typeof window === 'undefined' || !window.dataverseAPI?.queryData) return;
     setTargetLoading(true);
-    const url = `/${tbl.entitySetName}(${state.targetId})`;
+    const url = `/${tbl.entitySetName}(${sentTargetId})`;
     window.dataverseAPI
       .queryData(url)
       .then((res) => {
@@ -248,17 +272,17 @@ export function MergeMode({ themeMode }: { themeMode: ThemeMode }) {
     return () => {
       cancelled = true;
     };
-  }, [state.table, state.targetId, tbl]);
+  }, [state.table, sentTargetId, tbl]);
 
   useEffect(() => {
     let cancelled = false;
-    if (!state.table || !state.subordinateId || !tbl || !isValidGuid(state.subordinateId)) {
+    if (!state.table || !sentSubordinateId || !tbl || !isValidGuid(sentSubordinateId)) {
       setState((s) => ({ ...s, subordinateSnapshot: null }));
       return;
     }
     if (typeof window === 'undefined' || !window.dataverseAPI?.queryData) return;
     setSubordinateLoading(true);
-    const url = `/${tbl.entitySetName}(${state.subordinateId})`;
+    const url = `/${tbl.entitySetName}(${sentSubordinateId})`;
     window.dataverseAPI
       .queryData(url)
       .then((res) => {
@@ -282,7 +306,7 @@ export function MergeMode({ themeMode }: { themeMode: ThemeMode }) {
     return () => {
       cancelled = true;
     };
-  }, [state.table, state.subordinateId, tbl]);
+  }, [state.table, sentSubordinateId, tbl]);
 
   const markDirty = (id: string) =>
     setState((s) => {
@@ -319,21 +343,22 @@ export function MergeMode({ themeMode }: { themeMode: ThemeMode }) {
 
   const overrideCount = Object.values(state.fieldChoices).filter((c) => c !== 'target').length;
 
+  // Checked on the resolved request (#227): that's what Execute sends.
   const disabledReason = !tbl
     ? 'Pick a target table first.'
     : !isMergeSupported(tbl.logicalName)
       ? `Merge is only supported for ${MERGE_SUPPORTED_LABEL}.`
-      : !state.targetId
+      : !sent.targetId
         ? 'Pick a Target record (the winner).'
-        : !isValidGuid(state.targetId)
+        : !isValidGuid(sent.targetId)
           ? 'Target record id is not a valid GUID.'
-          : !state.subordinateId
+          : !sent.subordinateId
             ? 'Pick a Subordinate record (the loser).'
-            : !isValidGuid(state.subordinateId)
+            : !isValidGuid(sent.subordinateId)
               ? 'Subordinate record id is not a valid GUID.'
-              : state.targetId === state.subordinateId
+              : sent.targetId === sent.subordinateId
                 ? 'Target and Subordinate must be different records.'
-                : state.headers.some((h) => h.enabled && !h.name)
+                : sent.headers.some((h) => h.enabled && !h.name)
                   ? 'Fix empty header name.'
                   : failedPending.length > 0
                     ? `Couldn't load metadata for ${failedPending.join(', ')}, so a lookup kept from ` +
@@ -345,7 +370,7 @@ export function MergeMode({ themeMode }: { themeMode: ThemeMode }) {
 
   const onExecute = async () => {
     setLoading(true);
-    const res = await runtime.merge(state, headerItemsToObject(effectiveHeaders, null));
+    const res = await runtime.merge(sent, headerItemsToObject(composeHeaderItems(sent), null));
     setResult(res);
     setLoading(false);
     setTab('results');
@@ -364,33 +389,33 @@ export function MergeMode({ themeMode }: { themeMode: ThemeMode }) {
   };
 
   // ── Compose effective headers (auto-toggle MSCRM.SuppressDuplicateDetection + bypass family) ──
-  const effectiveHeaders = useMemo(() => composeHeaderItems(state), [state]);
+  const effectiveHeaders = useMemo(() => composeHeaderItems(shown), [shown]);
 
   // ── Advisories — bypass family + GUID validation + same-record guard ──
   const advisories = useMemo<Advisory[]>(() => {
     const out: Advisory[] = [...detectBypassAdvisories(state.bypass, 'bypass')];
-    if (state.targetId && !isValidGuid(state.targetId)) {
+    if (sent.targetId && !isValidGuid(sent.targetId)) {
       out.push({
         id: 'merge-bad-target-guid',
         severity: 'error',
         source: 'validation',
         focusNode: 'target',
         title: 'Invalid Target record id',
-        body: `"${state.targetId}" isn't a valid GUID. The merge will fail at the wire.`,
+        body: `"${shown.targetId}" isn't a valid GUID. The merge will fail at the wire.`,
       });
     }
-    if (state.subordinateId && !isValidGuid(state.subordinateId)) {
+    if (sent.subordinateId && !isValidGuid(sent.subordinateId)) {
       out.push({
         id: 'merge-bad-sub-guid',
         severity: 'error',
         source: 'validation',
         focusNode: 'subordinate',
         title: 'Invalid Subordinate record id',
-        body: `"${state.subordinateId}" isn't a valid GUID. The merge will fail at the wire.`,
+        body: `"${shown.subordinateId}" isn't a valid GUID. The merge will fail at the wire.`,
       });
     }
     return out;
-  }, [state.bypass, state.targetId, state.subordinateId]);
+  }, [state.bypass, sent.targetId, sent.subordinateId, shown.targetId, shown.subordinateId]);
   const bypassBlocker = disabledReasonFromAdvisories(advisories);
 
   // ── Save / Load ──
@@ -472,7 +497,7 @@ export function MergeMode({ themeMode }: { themeMode: ThemeMode }) {
           iconFilled: PersonAccounts20Filled,
           label: 'Master (survives)',
           // The one badge rule (#296, #417), as the drawer's blockers say it.
-          status: recordStatus(state.targetId, !!tbl),
+          status: recordStatus(sent.targetId, !!tbl),
           badgeAppearance: 'ghost' as const,
           dirty: state.dirty.has('target') || state.dirty.has('entity'),
         },
@@ -488,7 +513,7 @@ export function MergeMode({ themeMode }: { themeMode: ThemeMode }) {
           icon: BranchFork20Regular,
           iconFilled: BranchFork20Filled,
           label: 'Subordinate record',
-          status: recordStatus(state.subordinateId, !!tbl),
+          status: recordStatus(sent.subordinateId, !!tbl),
           badgeAppearance: 'ghost' as const,
           dirty: state.dirty.has('subordinate'),
         },
@@ -709,6 +734,7 @@ export function MergeMode({ themeMode }: { themeMode: ThemeMode }) {
           onExecute={onExecute}
           advisories={advisories}
           onAdvisoryFocus={setActivePath}
+          variables={vars}
         />
       }
     >
@@ -723,7 +749,7 @@ export function MergeMode({ themeMode }: { themeMode: ThemeMode }) {
             writeContext={{
               operation: 'merge',
               table: state.table,
-              recordId: state.targetId,
+              recordId: sent.targetId,
               recordName: primaryNameOf(tbl, targetRow ?? undefined),
               targetName: primaryNameOf(tbl, targetRow ?? undefined),
               subordinateName: primaryNameOf(tbl, subRow ?? undefined),

@@ -47,6 +47,7 @@ import { findTable } from './metadata/metadata';
 import { _setTableLookup } from './editors/filter/filterTree';
 import { HostProvider, useHostSession } from './host/HostContext';
 import { SettingsProvider } from './host/usePersistedSettings';
+import { VariablesProvider } from './host/requestVariables';
 import { OpenScopeProvider } from './host/useOpenScope';
 import { activeOrg, onActiveOrgChange } from './host/activeOrg';
 
@@ -86,7 +87,9 @@ export function App() {
   return (
     <HostProvider>
       <SettingsProvider>
-        <ThemedApp />
+        <VariablesProvider>
+          <ThemedApp />
+        </VariablesProvider>
       </SettingsProvider>
     </HostProvider>
   );

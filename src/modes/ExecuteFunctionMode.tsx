@@ -71,6 +71,7 @@ import { recordStatus, requiredStatus } from '../primitives/clauseStatus';
 import { disabledReasonFromAdvisories, firstBlocker } from '../primitives/advisories';
 import { invalidFunctionParamReason } from '../engine/executeBuilders';
 import { addRun, useRecentRuns } from '../state/runHistory';
+import { useResolvedState } from '../host/requestVariables';
 
 // Empty initial state — no pre-seeded function. User picks from the live
 // CSDL once it loads.
@@ -90,6 +91,11 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
   const type = findRequestType('exec-function');
   const draft = useModeDraft('exec-function', deserializeExecuteFunction, initialState);
   const [state, setState] = useState(draft.state);
+  // Variables (#227): `sent` has every {{name}} resolved, for validation and
+  // Execute; `shown` keeps secrets as written, for the URL bar, Code tab and
+  // run history. Drafts and saved requests keep `state`, placeholders and all.
+  const vars = useResolvedState(state);
+  const { sent, shown } = vars;
   const [activePath, setActivePath] = useState<string>('pick');
   const [tab, setTab] = useState<MainTab>('builder');
   const [result, setResult] = useState<ExecResult | null>(null);
@@ -119,9 +125,9 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
   const bindingEntity = fn && fn.binding.kind !== 'unbound' ? fn.binding.entityType : null;
   const { table: bindingTable } = useLiveTable(bindingEntity);
   const built = useMemo(
-    () => buildExecuteFunction(state),
+    () => buildExecuteFunction(shown),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state, fn, bindingTable],
+    [shown, fn, bindingTable],
   );
 
   // Save / Load
@@ -152,7 +158,7 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
   const missingRequired = (fn?.parameters ?? [])
     .filter((p) => p.required)
     .filter((p) => {
-      const v = state.paramValues[p.name];
+      const v = sent.paramValues[p.name];
       return (
         v == null || (typeof v === 'string' && v === '') || (Array.isArray(v) && v.length === 0)
       );
@@ -160,13 +166,13 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
 
   // Ids, names and parameter values that go into the URL (#221).
   const urlPartProblem =
-    invalidUrlPartReason(requiresBoundRecord ? [['Bound record id', state.boundRecordId]] : []) ??
-    invalidFunctionParamReason(fn?.parameters ?? [], state.paramValues);
+    invalidUrlPartReason(requiresBoundRecord ? [['Bound record id', sent.boundRecordId]] : []) ??
+    invalidFunctionParamReason(fn?.parameters ?? [], sent.paramValues);
   // Execute blockers, as advisories with a way to the fix (#294).
   const advisories = firstBlocker([
     { when: !fn, id: 'function-pick', title: 'Pick a function.', focusNode: 'pick' },
     {
-      when: requiresBoundRecord && !state.boundRecordId,
+      when: requiresBoundRecord && !sent.boundRecordId,
       id: 'function-bound-record',
       title: `Function '${fn?.name}' is bound to ${boundEntity} — supply a source record.`,
       focusNode: 'target',
@@ -185,7 +191,7 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
       focusNode: missingRequired[0] ? `param:${missingRequired[0].name}` : 'params',
     },
     {
-      when: state.headers.some((h) => h.enabled && !h.name),
+      when: sent.headers.some((h) => h.enabled && !h.name),
       id: 'function-header-name',
       title: 'Fix empty header name.',
       focusNode: 'headers',
@@ -204,7 +210,7 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
 
   const onExecute = async () => {
     setLoading(true);
-    const res = await runtime.function(state, headerItemsToObject(state.headers, null));
+    const res = await runtime.function(sent, headerItemsToObject(sent.headers, null));
     setResult(res);
     setLoading(false);
     setTab('results');
@@ -331,7 +337,7 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
                 iconFilled: Table20Filled,
                 label: 'Source record',
                 // The one badge rule (#296, #417): the binding needs a record.
-                status: recordStatus(state.boundRecordId, true),
+                status: recordStatus(sent.boundRecordId, true),
                 badgeAppearance: 'ghost' as const,
                 dirty: state.dirty.has('target'),
               },
@@ -362,7 +368,7 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
                   fn?.parameters
                     .filter((p) => p.required)
                     .map((p) => {
-                      const v = state.paramValues[p.name];
+                      const v = sent.paramValues[p.name];
                       const isSet = !(
                         v == null ||
                         v === '' ||
@@ -563,7 +569,7 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
       break;
   }
 
-  const headersMap = headerItemsToObject(state.headers, null);
+  const headersMap = headerItemsToObject(shown.headers, null);
   const codeInputs = {
     method: 'GET',
     built,
@@ -598,6 +604,7 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
           onExecute={onExecute}
           advisories={advisories}
           onAdvisoryFocus={setActivePath}
+          variables={vars}
         />
       }
     >
@@ -612,7 +619,8 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
             writeContext={{
               operation: 'function',
               table: boundEntity ?? '',
-              recordId: state.boundRecordId,
+              // The record the function ran on, not its {{name}} (#227).
+              recordId: sent.boundRecordId,
               recordName: boundRecordName || null,
               operationName: fn?.name ?? state.functionName ?? undefined,
               boundEntity: boundEntity ?? undefined,

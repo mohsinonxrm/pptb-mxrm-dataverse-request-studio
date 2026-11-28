@@ -60,6 +60,7 @@ import { invalidUrlPartReason } from '../primitives/urlParts';
 import { recordStatus, requiredStatus } from '../primitives/clauseStatus';
 import { disabledReasonFromAdvisories, firstBlocker } from '../primitives/advisories';
 import { addRun, useRecentRuns } from '../state/runHistory';
+import { useResolvedState } from '../host/requestVariables';
 import { useImportedRequest } from '../state/modeHandoff';
 import { importExecuteAction } from '../engine/curlImport/applyImport';
 
@@ -128,6 +129,11 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
     initialState(category),
   );
   const [state, setState] = useState(draft.state);
+  // Variables (#227): `sent` has every {{name}} resolved, for validation and
+  // Execute; `shown` keeps secrets as written, for the URL bar, Code tab and
+  // run history. Drafts and saved requests keep `state`, placeholders and all.
+  const vars = useResolvedState(state);
+  const { sent, shown } = vars;
   const [activePath, setActivePath] = useState<string>('pick');
   const [tab, setTab] = useState<MainTab>('builder');
   const [result, setResult] = useState<ExecResult | null>(null);
@@ -162,14 +168,14 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
     action && action.binding.kind !== 'unbound' ? action.binding.entityType : null;
   const { table: bindingTable } = useLiveTable(bindingEntity);
   const built = useMemo(
-    () => buildExecuteAction(state),
+    () => buildExecuteAction(shown),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state, action, bindingTable],
+    [shown, action, bindingTable],
   );
   const body = useMemo(
-    () => buildExecuteActionBody(state),
+    () => buildExecuteActionBody(shown),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state, action],
+    [shown, action],
   );
 
   // Save / Load tracking
@@ -239,7 +245,7 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
   const missingRequired = (action?.parameters ?? [])
     .filter((p) => p.required)
     .filter((p) => {
-      const v = state.paramValues[p.name];
+      const v = sent.paramValues[p.name];
       return (
         v == null || (typeof v === 'string' && v === '') || (Array.isArray(v) && v.length === 0)
       );
@@ -247,13 +253,13 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
 
   // Ids and names that go into the URL as-is (#221).
   const urlPartProblem = invalidUrlPartReason(
-    requiresBoundRecord ? [['Bound record id', state.boundRecordId]] : [],
+    requiresBoundRecord ? [['Bound record id', sent.boundRecordId]] : [],
   );
   // Execute blockers, as advisories with a way to the fix (#294).
   const advisories = firstBlocker([
     { when: !action, id: 'action-pick', title: 'Pick an action.', focusNode: 'pick' },
     {
-      when: requiresBoundRecord && !state.boundRecordId,
+      when: requiresBoundRecord && !sent.boundRecordId,
       id: 'action-bound-record',
       title: `Action '${action?.name}' is bound to ${boundEntity} — supply a source record.`,
       focusNode: 'target',
@@ -276,7 +282,7 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
       focusNode: missingRequired[0] ? `param:${missingRequired[0].name}` : 'params',
     },
     {
-      when: state.headers.some((h) => h.enabled && !h.name),
+      when: sent.headers.some((h) => h.enabled && !h.name),
       id: 'action-header-name',
       title: 'Fix empty header name.',
       focusNode: 'headers',
@@ -292,7 +298,7 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
 
   const onExecute = async () => {
     setLoading(true);
-    const res = await runtime.action(state, headerItemsToObject(state.headers, null));
+    const res = await runtime.action(sent, headerItemsToObject(sent.headers, null));
     setResult(res);
     setLoading(false);
     setTab('results');
@@ -440,7 +446,7 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
                 iconFilled: Table20Filled,
                 label: 'Source record',
                 // The one badge rule (#296, #417): the binding needs a record.
-                status: recordStatus(state.boundRecordId, true),
+                status: recordStatus(sent.boundRecordId, true),
                 badgeAppearance: 'ghost' as const,
                 dirty: state.dirty.has('target'),
               },
@@ -472,7 +478,7 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
             action?.parameters
               .filter((p) => p.required)
               .map((p) => {
-                const v = state.paramValues[p.name];
+                const v = sent.paramValues[p.name];
                 const isSet = !(v == null || v === '' || (Array.isArray(v) && v.length === 0));
                 return {
                   id: `param:${p.name}`,
@@ -610,7 +616,7 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
       break;
   }
 
-  const headersMap = headerItemsToObject(state.headers, null);
+  const headersMap = headerItemsToObject(shown.headers, null);
   const codeInputs = {
     method: 'POST',
     built,
@@ -663,6 +669,7 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
           onExecute={onExecute}
           advisories={advisories}
           onAdvisoryFocus={setActivePath}
+          variables={vars}
         />
       }
     >
@@ -677,7 +684,8 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
             writeContext={{
               operation: 'action',
               table: boundEntity ?? '',
-              recordId: state.boundRecordId,
+              // The record the action ran on, not its {{name}} (#227).
+              recordId: sent.boundRecordId,
               recordName: boundRecordName || null,
               operationName: action?.name ?? state.actionName ?? undefined,
               boundEntity: boundEntity ?? undefined,
