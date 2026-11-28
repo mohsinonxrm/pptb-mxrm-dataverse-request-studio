@@ -213,3 +213,83 @@ export function unknownVariablesMessage(unknown: readonly string[]): string {
     ? `${list} isn't defined for this environment. Add it in Variables.`
     : `${list} aren't defined for this environment. Add them in Variables.`;
 }
+
+// ── Keeping placeholders through the builders (#227 PR 2) ──────────────
+//
+// An export keeps `{{name}}` for the other client to fill in. The builders
+// would percent-encode it inside a query, and a placeholder outside a JSON
+// string isn't valid JSON, so each one is swapped for a token first: letters
+// and digits only, which every builder passes through unchanged. Outside a
+// JSON string the token is a quoted string, so the body still parses. After
+// building, `untokenize` puts the placeholders back.
+
+const TOKEN_PREFIX = 'zzdrsvar';
+const TOKEN = /"zzdrsvar(\d+)q"|zzdrsvar(\d+)[xq]/g;
+
+/** A value with its placeholders swapped for tokens, and the names by token index. */
+export interface Tokenized<T> {
+  value: T;
+  names: string[];
+}
+
+/**
+ * Swap every `{{name}}` in `value` (walked like `resolveDeep`) for a token.
+ * `jsonFields` name the properties holding JSON text. Returns the same
+ * reference when there are no placeholders.
+ */
+export function tokenizeDeep<T>(value: T, jsonFields: readonly string[] = []): Tokenized<T> {
+  const names: string[] = [];
+  const index = (name: string) => {
+    let i = names.indexOf(name);
+    if (i < 0) i = names.push(name) - 1;
+    return i;
+  };
+  const text = (t: string, json: boolean): string => {
+    if (!t.includes('{{')) return t;
+    const inString = json ? stringRegions(t) : () => true;
+    return t.replace(PLACEHOLDER, (_whole, name: string, offset: number) =>
+      inString(offset) ? `${TOKEN_PREFIX}${index(name)}x` : `"${TOKEN_PREFIX}${index(name)}q"`,
+    );
+  };
+  const walk = (v: unknown, key: string | null): unknown => {
+    if (typeof v === 'string') return text(v, key !== null && jsonFields.includes(key));
+    if (Array.isArray(v)) {
+      let changed = false;
+      const out = v.map((item) => {
+        const r = walk(item, null);
+        if (r !== item) changed = true;
+        return r;
+      });
+      return changed ? out : v;
+    }
+    if (isPlainObject(v)) {
+      let changed = false;
+      const out: Record<string, unknown> = {};
+      for (const [k, item] of Object.entries(v)) {
+        const r = walk(item, k);
+        if (r !== item) changed = true;
+        out[k] = r;
+      }
+      return changed ? out : v;
+    }
+    return v;
+  };
+  return { value: walk(value, null) as T, names };
+}
+
+/**
+ * Put the placeholders back. A quoted token (`"…q"`, from outside a JSON
+ * string) loses its quotes, so `{{amount}}` is a number again. `ref` writes
+ * a reference in the target's syntax (default `{{name}}`).
+ */
+export function untokenize(
+  text: string,
+  names: readonly string[],
+  ref: (name: string) => string = (n) => `{{${n}}}`,
+): string {
+  if (!text.includes(TOKEN_PREFIX)) return text;
+  return text.replace(TOKEN, (whole, quoted: string | undefined, bare: string | undefined) => {
+    const name = names[Number(quoted ?? bare)];
+    return name === undefined ? whole : ref(name);
+  });
+}

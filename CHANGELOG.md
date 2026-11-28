@@ -21,6 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `{{amount}}` can be a number. Mark a variable **Secret** and its value is
   masked, stays out of saved requests and run history, and shows as
   `{{name}}` in the URL bar and Code tab while Send uses it.
+- **Collection exports keep variables** ([#227]). A saved request exported to
+  Postman, Insomnia or Bruno keeps its `{{name}}` placeholders (Insomnia's
+  `{{ _.name }}`) in the URL, headers and body, instead of percent-encoding
+  them, and the collection defines each variable with this environment's
+  value. A secret is defined with an empty value, to fill in the client. A
+  placeholder outside a JSON string stays unquoted, so a number stays a
+  number.
 - **C# SDK and PowerShell (Xrm) code** ([#232]). Two new Code tab formats
   write the request as Dataverse SDK calls instead of an HTTP call.
   **C# SDK** uses `ServiceClient`: a `QueryExpression` for a query (with
