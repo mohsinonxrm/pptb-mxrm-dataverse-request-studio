@@ -5,7 +5,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const org = vi.hoisted(() => ({ current: 'org1.crm.dynamics.com' }));
-vi.mock('./activeOrg', () => ({ useActiveOrg: () => org.current }));
+vi.mock('./activeOrg', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./activeOrg')>()),
+  useActiveOrg: () => org.current,
+}));
 
 import {
   parseStoredVariables,

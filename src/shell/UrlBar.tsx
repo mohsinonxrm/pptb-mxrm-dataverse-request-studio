@@ -13,7 +13,7 @@ import { AdvisoryDrawer } from '../primitives/AdvisoryDrawer';
 import { announce } from '../primitives/announce';
 import { adv, toFixTitle, type Advisory } from '../primitives/advisories';
 import { unknownVariablesMessage } from '../engine/variables';
-import { useVariables, type VariableUse } from '../host/requestVariables';
+import { useEffectiveVariableMap, useVariables, type VariableUse } from '../host/requestVariables';
 import { ENV } from '../env/environment';
 import { UrlTokens } from './UrlTokens';
 import type { HttpMethod } from '../registry/requestTypes';
@@ -326,7 +326,8 @@ export function UrlBar({
 
 /** The URL bar's Variables button: what the request uses, and a way to edit it (#227). */
 function VariablesButton({ use }: { use: VariableUse }) {
-  const { map, openDialog } = useVariables();
+  const { openDialog } = useVariables();
+  const map = useEffectiveVariableMap();
   const lines = [
     ...use.used.map((n) => {
       const v = map.get(n);

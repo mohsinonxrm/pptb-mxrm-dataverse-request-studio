@@ -293,3 +293,21 @@ export function untokenize(
     return name === undefined ? whole : ref(name);
   });
 }
+
+/**
+ * Request variables from anywhere (a stored or imported entry): strings
+ * only, valid names, last definition of a name wins, never secret.
+ */
+export function normalizeRequestVariables(raw: unknown): RequestVariable[] {
+  if (!Array.isArray(raw)) return [];
+  const out = new Map<string, RequestVariable>();
+  for (const v of raw) {
+    if (!v || typeof v !== 'object') continue;
+    const { name, value } = v as { name?: unknown; value?: unknown };
+    if (typeof name !== 'string' || typeof value !== 'string') continue;
+    if (!VARIABLE_NAME.test(name)) continue;
+    out.delete(name);
+    out.set(name, { name, value });
+  }
+  return [...out.values()];
+}

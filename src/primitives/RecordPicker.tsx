@@ -58,7 +58,7 @@ import {
 import { Dismiss16Regular, Warning20Filled, CheckmarkCircle16Filled } from '@fluentui/react-icons';
 import { isRecordGuid, parseGuid } from './guid';
 import { hasPlaceholder, placeholdersIn, resolveText } from '../engine/variables';
-import { useVariables } from '../host/requestVariables';
+import { useEffectiveVariableMap } from '../host/requestVariables';
 import { findTable } from '../metadata/metadata';
 import {
   fetchRecordName,
@@ -415,7 +415,7 @@ function GuidPicker({
   const normalized = useMemo(() => parseGuid(raw), [raw]);
   const variable = normalized === null && isVariableId(raw) ? raw.trim() : null;
   const valid = !raw.trim() || normalized !== null || variable !== null;
-  const { map } = useVariables();
+  const map = useEffectiveVariableMap();
   const resolvedVariable = variable !== null ? resolveText(variable, map) : null;
   const variableProblem =
     variable === null

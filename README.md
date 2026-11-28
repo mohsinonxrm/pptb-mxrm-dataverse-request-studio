@@ -185,7 +185,8 @@ has C# / HTTP / Python / PPTB.
   the `{{name}}`. A **Secret** variable is masked, never saved with a request
   or in run history, and shows as `{{name}}` in the URL bar and Code tab.
   Number, choice, yes/no and lookup values take a variable through the JSON
-  body.
+  body. A request can also have its own variables (**This request** in the
+  dialog), saved with it and used before the environment's.
 - **Import a cURL command** — More actions → **Import cURL command…** opens a
   pasted `curl` command (a browser's Copy as cURL, or DRS's own cURL code) in
   the mode that sends it: Retrieve Multiple / Single, Create, Update, Upsert,

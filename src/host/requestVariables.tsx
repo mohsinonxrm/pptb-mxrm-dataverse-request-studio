@@ -25,6 +25,8 @@ import {
 } from 'react';
 import { settingsKey } from '../state/displaySettings';
 import { useActiveOrg } from './activeOrg';
+import { ModeIdContext } from '../primitives/FirstStep';
+import { useRequestVariables } from '../state/requestScopedVariables';
 import {
   newReport,
   resolveDeep,
@@ -191,8 +193,28 @@ export function useResolvedState<T>(
   state: T,
   jsonFields: readonly string[] = DEFAULT_JSON_FIELDS,
 ): ResolvedState<T> {
-  const { map } = useVariables();
+  const map = useEffectiveVariableMap();
   return useMemo(() => resolveState(state, map, jsonFields), [state, map, jsonFields]);
+}
+
+/**
+ * The variables a request in the current mode resolves with (#227 PR 3): the
+ * environment's, overridden by the request's own (saved with the request,
+ * never secret).
+ */
+export function useEffectiveVariableMap(): VariableMap {
+  const { map: env } = useVariables();
+  const modeId = useContext(ModeIdContext);
+  const own = useRequestVariables(modeId);
+  return useMemo(() => mergeVariables(env, own), [env, own]);
+}
+
+/** `env` with `own` laid over it: a request variable wins, and isn't secret. */
+export function mergeVariables(env: VariableMap, own: readonly RequestVariable[]): VariableMap {
+  if (own.length === 0) return env;
+  const m = new Map(env);
+  for (const v of variableMap(own).values()) m.set(v.name, { name: v.name, value: v.value });
+  return m;
 }
 
 const DEFAULT_JSON_FIELDS = ['rawBody'] as const;

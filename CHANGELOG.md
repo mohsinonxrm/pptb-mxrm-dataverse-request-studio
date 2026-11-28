@@ -28,6 +28,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   value. A secret is defined with an empty value, to fill in the client. A
   placeholder outside a JSON string stays unquoted, so a number stays a
   number.
+- **Variables saved with a request** ([#227]). The Variables dialog has a
+  **This request** section next to the environment's: those values are saved
+  with the request, restored when you load it, and used before the
+  environment's. Changing one marks the request as unsaved. They go into the
+  saved-requests export, and a collection export defines a variable with the
+  request's own value when it has one. They're never secret.
 - **C# SDK and PowerShell (Xrm) code** ([#232]). Two new Code tab formats
   write the request as Dataverse SDK calls instead of an HTTP call.
   **C# SDK** uses `ServiceClient`: a `QueryExpression` for a query (with

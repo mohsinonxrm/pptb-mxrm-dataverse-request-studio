@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
+import { findRequestType } from '../registry/requestTypes';
 import {
   Breadcrumb,
   BreadcrumbButton,
@@ -30,6 +31,13 @@ import { RequestTypePicker } from '../primitives/RequestTypePicker';
 import { SettingsDrawer } from './SettingsDrawer';
 import { VariablesDialog } from './VariablesDialog';
 import { useVariables } from '../host/requestVariables';
+import {
+  normalizeRequestVariables,
+  sameVariables,
+  setRequestVariables,
+  useRequestVariables,
+} from '../state/requestScopedVariables';
+import { useSavedRequests } from '../state/useSavedRequests';
 import { usePersistedSettings } from '../host/usePersistedSettings';
 import { ScopeChip } from './ScopeChip';
 import { useAccessMode } from '../host/useAccessMode';
@@ -110,6 +118,14 @@ export function FrameHeader({
   // publishing (e.g. specialty modes with no persistable state), the
   // buttons hide so the header doesn't carry inert chrome.
   const saveCtx = useSaveContext();
+  // The request's own variables (#227 PR 3): saved with it, put back on
+  // load, and a change to them is an unsaved change.
+  const requestVariables = useRequestVariables(activeId);
+  const { saved } = useSavedRequests();
+  const savedEntry = saveCtx?.lastSavedId
+    ? saved.find((e) => e.id === saveCtx.lastSavedId)
+    : undefined;
+  const variablesDirty = !!savedEntry && !sameVariables(savedEntry.variables, requestVariables);
   return (
     <header className={s.header}>
       {!embedded && (
@@ -218,16 +234,20 @@ export function FrameHeader({
         <>
           <SavedLibraryButton
             modeId={saveCtx.modeId}
-            onLoad={saveCtx.onLoadSaved}
+            onLoad={(entry) => {
+              setRequestVariables(activeId, normalizeRequestVariables(entry.variables));
+              saveCtx.onLoadSaved(entry);
+            }}
             currentId={saveCtx.lastSavedId}
-            dirty={saveCtx.dirty}
+            dirty={saveCtx.dirty || variablesDirty}
           />
           <SaveButton
             state={saveCtx.state}
             modeId={saveCtx.modeId}
-            dirty={saveCtx.dirty}
+            dirty={saveCtx.dirty || variablesDirty}
             lastSavedId={saveCtx.lastSavedId}
             onSaved={saveCtx.onSaved}
+            variables={requestVariables}
           />
         </>
       )}
@@ -264,7 +284,12 @@ export function FrameHeader({
           <ImportCurlDialog open onClose={() => setImportOpen(false)} />
         </Suspense>
       )}
-      <VariablesDialog open={variablesOpen} onClose={() => setVariablesOpen(false)} />
+      <VariablesDialog
+        open={variablesOpen}
+        onClose={() => setVariablesOpen(false)}
+        modeId={activeId}
+        requestName={findRequestType(activeId).name}
+      />
       <SettingsDrawer
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
