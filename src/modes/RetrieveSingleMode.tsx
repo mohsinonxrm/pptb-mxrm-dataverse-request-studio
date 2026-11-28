@@ -79,6 +79,8 @@ import { isRecordGuid } from '../primitives/guid';
 import { recordStatus } from '../primitives/clauseStatus';
 import { addRun, useRecentRuns } from '../state/runHistory';
 import { importRetrieveSingle } from '../engine/curlImport/applyImport';
+import { useResolvedState } from '../host/requestVariables';
+import { placeholdersIn } from '../engine/variables';
 
 const initialState = (): RetrieveSingleState => ({
   table: '',
@@ -102,6 +104,15 @@ export function RetrieveSingleMode({ themeMode }: { themeMode: ThemeMode }) {
   const type = findRequestType('retrieve-single');
   const draft = useModeDraft('retrieve-single', deserializeRetrieveSingle, initialState);
   const [state, setState] = useState(draft.state);
+  // Variables (#227): `sent` has every {{name}} resolved, for validation and
+  // Execute; `shown` keeps secrets as written, for the URL bar, Code tab and
+  // run history. Drafts and saved requests keep `state`, placeholders and all.
+  const vars = useResolvedState(state);
+  const { sent, shown } = vars;
+  // A record id that is an undefined {{name}}: the URL bar's "Undefined
+  // variable" blocker says so, rather than "not a GUID".
+  const recordIdUnknown =
+    !!sent.recordId && placeholdersIn(sent.recordId).some((n) => vars.unknown.includes(n));
   // Live-metadata subscription so child editors re-render when columns/relationships land.
   // The live table is a memo dependency below: build*() reads metadata via
   // findTable(), which is empty until the fetch lands — keying on `state`
@@ -130,9 +141,9 @@ export function RetrieveSingleMode({ themeMode }: { themeMode: ThemeMode }) {
   const [lastSavedHash, setLastSavedHash] = useState<string | null>(draft.lastSavedHash);
 
   const built = useMemo(
-    () => buildRetrieveSingle(state),
+    () => buildRetrieveSingle(shown),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state, liveTable, related.version],
+    [shown, liveTable, related.version],
   );
   const tbl = findTable(state.table);
 
@@ -257,26 +268,40 @@ export function RetrieveSingleMode({ themeMode }: { themeMode: ThemeMode }) {
         body: `Pick a ${tbl?.displayName ?? 'record'} or paste a GUID before executing.`,
       });
     }
-    if (state.recordId && !isValidGuid(state.recordId)) {
+    if (sent.recordId && !recordIdUnknown && !isValidGuid(sent.recordId)) {
+      // A variable's value is named as `{{name}} is "value"`; a secret's is not shown.
+      const what =
+        state.recordId !== shown.recordId
+          ? `${state.recordId} is "${shown.recordId}", which`
+          : `"${state.recordId}"`;
       out.push({
         id: 'rs-bad-guid',
         severity: 'error',
         source: 'validation',
         focusNode: 'target',
         title: 'Invalid record id',
-        body: `"${state.recordId}" doesn't look like a GUID. Dataverse record ids are 36-char UUIDs (with or without braces).`,
+        body: `${what} doesn't look like a GUID. Dataverse record ids are 36-char UUIDs (with or without braces).`,
       });
     }
     out.push(...relatedMetadataAdvisories(related.pending, related.failed));
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.table, state.recordId, tbl?.displayName, relatedPendingKey, relatedFailedKey]);
+  }, [
+    state.table,
+    state.recordId,
+    sent.recordId,
+    shown.recordId,
+    recordIdUnknown,
+    tbl?.displayName,
+    relatedPendingKey,
+    relatedFailedKey,
+  ]);
 
   // ── Execute ───────────────────────────────────────────────────────
   const onExecute = async () => {
     setLoading(true);
     setRunUrl(built.relativeUrl);
-    const res = await runtime.retrieveSingle(state, headerItemsToObject(state.headers, null));
+    const res = await runtime.retrieveSingle(sent, headerItemsToObject(sent.headers, null));
     setResult(res);
     setLoading(false);
     setTab('results');
@@ -296,13 +321,15 @@ export function RetrieveSingleMode({ themeMode }: { themeMode: ThemeMode }) {
 
   const disabledReason = !state.table
     ? 'Pick a table first.'
-    : !state.recordId
+    : !sent.recordId
       ? 'Pick a record first.'
-      : !isValidGuid(state.recordId)
-        ? 'Record id is not a valid GUID.'
-        : state.headers.some((h) => h.enabled && !h.name)
-          ? 'Fix empty header name.'
-          : null;
+      : recordIdUnknown
+        ? null // the URL bar's undefined-variable blocker
+        : !isValidGuid(sent.recordId)
+          ? 'Record id is not a valid GUID.'
+          : sent.headers.some((h) => h.enabled && !h.name)
+            ? 'Fix empty header name.'
+            : null;
 
   // ── Handoff from another mode (#3) ────────────────────────────────
   // WriteResultCard's "Retrieve this record" switches here with a table +
@@ -430,7 +457,7 @@ export function RetrieveSingleMode({ themeMode }: { themeMode: ThemeMode }) {
           iconFilled: Table20Filled,
           label: state.recordId ? `${tbl?.displayName ?? ''} (selected)` : 'Pick a record',
           // Same states as the drawer's "No record selected" / "Invalid record id".
-          status: recordStatus(state.recordId, !!state.table),
+          status: recordStatus(sent.recordId, !!state.table),
           dirty: state.dirty.has('target'),
         },
       ],
@@ -566,7 +593,7 @@ export function RetrieveSingleMode({ themeMode }: { themeMode: ThemeMode }) {
     }
   }
 
-  const headersMap = headerItemsToObject(state.headers, preferToHeaderString(state.prefer));
+  const headersMap = headerItemsToObject(shown.headers, preferToHeaderString(shown.prefer));
   const codeInputs = { method: 'GET', built, headers: headersMap };
 
   return (
@@ -595,6 +622,7 @@ export function RetrieveSingleMode({ themeMode }: { themeMode: ThemeMode }) {
           onExecute={onExecute}
           advisories={advisories}
           onAdvisoryFocus={(nodeId) => setActivePath(nodeId)}
+          variables={vars}
         />
       }
     >

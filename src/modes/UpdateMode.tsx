@@ -97,6 +97,7 @@ import { recordStatus } from '../primitives/clauseStatus';
 import { isColumnInScope, useAdvancedFindOnly } from '../state/metadataScope';
 import { addRun, useRecentRuns } from '../state/runHistory';
 import { useImportedRequest } from '../state/modeHandoff';
+import { useResolvedState } from '../host/requestVariables';
 import { importUpdate } from '../engine/curlImport/applyImport';
 import { composeHeaderItems } from '../engine/requestHeaders';
 
@@ -139,6 +140,11 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
   const type = findRequestType('update');
   const draft = useModeDraft('update', deserializeUpdate, initialState);
   const [state, setState] = useState(draft.state);
+  // Variables (#227): `sent` has every {{name}} resolved, for validation and
+  // Execute; `shown` keeps secrets as written, for the URL bar, Code tab and
+  // run history. Drafts and saved requests keep `state`, placeholders and all.
+  const vars = useResolvedState(state);
+  const { sent, shown } = vars;
   // Live-metadata subscription so child editors re-render when columns/relationships land.
   // We also need the loading flag so the Diff pane doesn't flash "Couldn't load"
   // during the brief window between (a) picker firing → recordId set, and
@@ -176,9 +182,11 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
       : '';
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const built = useMemo(() => buildUpdate(state), [state, liveTable]);
+  const built = useMemo(() => buildUpdate(shown), [shown, liveTable]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const body = useMemo(() => buildUpdateBody(state), [state, liveTable]);
+  const body = useMemo(() => buildUpdateBody(shown), [shown, liveTable]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
+  const sentBody = useMemo(() => buildUpdateBody(sent), [sent, liveTable]);
   const tbl = findTable(state.table);
 
   // What the Diff pane compares against the record: the PATCH that will
@@ -188,20 +196,20 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
     values: Record<string, CreateFieldValue>;
     note: { intent: 'info' | 'warning'; text: string } | null;
   } => {
-    const sent = sentFieldValues(tbl, state.rawBody, state.fieldValues, state.nullFields);
-    if (!sent.fromJson) return { values: sent.values, note: null };
-    if (sent.error) {
+    const out = sentFieldValues(tbl, shown.rawBody, shown.fieldValues, shown.nullFields);
+    if (!out.fromJson) return { values: out.values, note: null };
+    if (out.error) {
       return {
-        values: sent.values,
+        values: out.values,
         note: {
           intent: 'warning',
-          text: `The JSON body is invalid (${sent.error}), so there is nothing to compare.`,
+          text: `The JSON body is invalid (${out.error}), so there is nothing to compare.`,
         },
       };
     }
-    const skipped = sent.unmapped.map((u) => u.key);
+    const skipped = out.unmapped.map((u) => u.key);
     return {
-      values: sent.values,
+      values: out.values,
       note: {
         intent: 'info',
         text:
@@ -212,7 +220,7 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
       },
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.rawBody, state.fieldValues, state.nullFields, tbl, liveTable]);
+  }, [shown.rawBody, shown.fieldValues, shown.nullFields, tbl, liveTable]);
 
   const markDirty = (id: string) =>
     setState((s) => {
@@ -241,14 +249,16 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
   const [originalLoading, setOriginalLoading] = useState(false);
   const [originalError, setOriginalError] = useState<string | null>(null);
 
+  // The resolved record id (#227): a {{name}} that isn't a GUID isn't fetched.
+  const sentRecordId = sent.recordId;
   useEffect(() => {
     let cancelled = false;
     setOriginalError(null);
-    if (!state.recordId || !state.table || !tbl) {
+    if (!sentRecordId || !state.table || !tbl) {
       setOriginalRow(null);
       return;
     }
-    if (!isValidGuid(state.recordId)) {
+    if (!isValidGuid(sentRecordId)) {
       setOriginalRow(null);
       return;
     }
@@ -262,7 +272,7 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
     setOriginalLoading(true);
     // Use the same leading-slash URL form as executeRetrieveSingle — PPTB's
     // queryData is reliable with this form for single-record fetches.
-    const url = `/${tbl.entitySetName}(${state.recordId})`;
+    const url = `/${tbl.entitySetName}(${sentRecordId})`;
     window.dataverseAPI
       .queryData(url)
       .then((res) => {
@@ -301,7 +311,7 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
     return () => {
       cancelled = true;
     };
-  }, [state.recordId, state.table, tbl]);
+  }, [sentRecordId, state.table, tbl]);
 
   // Pull the real ETag out of the fetched row (Dataverse responses carry it
   // as `@odata.etag`). When we don't have a row yet, currentEtag stays null —
@@ -396,39 +406,39 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
 
   // ── Execute guards ──
   // JSON mode: the typed body is what's sent, so count its keys.
-  const jsonMode = state.rawBody != null;
-  const jsonBlocker = state.method === 'PATCH' ? rawBodyBlocker(state.rawBody) : null;
-  const fieldCount = jsonMode ? Object.keys(body).length : Object.keys(state.fieldValues).length;
+  // Checked on the resolved request (#227): that's what Execute sends.
+  const jsonMode = sent.rawBody != null;
+  const jsonBlocker = sent.method === 'PATCH' ? rawBodyBlocker(sent.rawBody) : null;
+  const fieldCount = jsonMode ? Object.keys(sentBody).length : Object.keys(sent.fieldValues).length;
   const putValueOk =
-    state.method !== 'PUT' ||
-    (state.putColumn != null && state.fieldValues[state.putColumn] != null);
+    sent.method !== 'PUT' || (sent.putColumn != null && sent.fieldValues[sent.putColumn] != null);
   const disabledReason = !tbl
     ? 'Pick a target table first.'
-    : !state.recordId
+    : !sent.recordId
       ? 'Pick a record to update.'
-      : !isValidGuid(state.recordId)
+      : !isValidGuid(sent.recordId)
         ? 'Record id is not a valid GUID.'
-        : state.method === 'PUT'
-          ? !state.putColumn
+        : sent.method === 'PUT'
+          ? !sent.putColumn
             ? 'Pick a column for the PUT.'
             : !putValueOk
-              ? `Set a value for ${state.putColumn}.`
+              ? `Set a value for ${sent.putColumn}.`
               : null
           : jsonBlocker ||
             (fieldCount === 0
               ? 'No field changes — nothing to PATCH. Pick at least one field to update.'
-              : Object.keys(body).length === 0
+              : Object.keys(sentBody).length === 0
                 ? 'Body is empty — set at least one value.'
                 : null) ||
-            (state.concurrency.kind === 'etag' && etagProblem(state.concurrency.etag)
-              ? etagProblem(state.concurrency.etag)
-              : state.headers.some((h) => h.enabled && !h.name)
+            (sent.concurrency.kind === 'etag' && etagProblem(sent.concurrency.etag)
+              ? etagProblem(sent.concurrency.etag)
+              : sent.headers.some((h) => h.enabled && !h.name)
                 ? 'Fix empty header name.'
                 : null);
 
   const onExecute = async () => {
     setLoading(true);
-    const res = await runtime.update(state, headerItemsToObject(effectiveHeaders, null));
+    const res = await runtime.update(sent, headerItemsToObject(composeHeaderItems(sent), null));
     setResult(res);
     // PUT has no Prefer pane and sends no Prefer (#225).
     setSentReturnRep(state.method !== 'PUT' && state.prefer.returnRepresentation);
@@ -449,26 +459,26 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
   };
 
   // ── Compose effective headers ──
-  const effectiveHeaders = useMemo(() => composeHeaderItems(state), [state]);
+  const effectiveHeaders = useMemo(() => composeHeaderItems(shown), [shown]);
 
   // ── Advisories — bypass family + GUID shape ──
   // PUT of one column runs too: Execute sends it as a one-part $batch (#225).
   const advisories = useMemo<Advisory[]>(() => {
     const out: Advisory[] = [...detectBypassAdvisories(state.bypass, 'bypass')];
 
-    if (state.table && state.recordId && !isValidGuid(state.recordId)) {
+    if (state.table && sent.recordId && !isValidGuid(sent.recordId)) {
       out.push({
         id: 'upd-bad-guid',
         severity: 'error',
         source: 'validation',
         focusNode: 'target',
         title: 'Invalid record id',
-        body: `"${state.recordId}" isn't a valid GUID. The update will fail at the wire.`,
+        body: `"${shown.recordId}" isn't a valid GUID. The update will fail at the wire.`,
       });
     }
 
     return out;
-  }, [state.bypass, state.table, state.recordId]);
+  }, [state.bypass, state.table, sent.recordId, shown.recordId]);
   const bypassBlocker = disabledReasonFromAdvisories(advisories);
 
   // ── Sidebar ──
@@ -512,7 +522,7 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
             (originalRow && tbl ? String(originalRow[tbl.primaryName] ?? '') : '') ||
             (state.recordId ? '(loading record…)' : 'Pick a record'),
           // The one badge rule (#296, #417), as the drawer's blockers say it.
-          status: recordStatus(state.recordId, !!tbl),
+          status: recordStatus(sent.recordId, !!tbl),
           dirty: state.dirty.has('target'),
         },
       ],
@@ -707,7 +717,7 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
       pane = (
         <UpdateDiffPane
           table={state.table}
-          recordId={state.recordId}
+          recordId={shown.recordId}
           fieldValues={diff.values}
           sourceNote={diff.note}
           original={originalRow}
@@ -854,6 +864,7 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
           onExecute={onExecute}
           advisories={advisories}
           onAdvisoryFocus={setActivePath}
+          variables={vars}
         />
       }
     >
@@ -868,7 +879,7 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
             writeContext={{
               operation: 'update',
               table: state.table,
-              recordId: state.recordId,
+              recordId: sent.recordId,
               returnRepresentation: sentReturnRep,
               recordName:
                 pickedPrimaryFromPicker ||

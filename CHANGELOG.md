@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### ✨ Added
 
+- **Request variables** ([#227]). Write `{{name}}` in a record id (By GUID),
+  a text field, a filter value, an alternate-key value, a header, a Batch item
+  or the JSON body, and set its value in **Variables** (More actions →
+  **Variables…**, or the `{x}` button in the URL bar). Each environment has its
+  own values, so the same request runs against another org with that org's
+  ids. The URL bar, the Code tab and Send use the values; drafts, saved
+  requests and run history keep the `{{name}}`. A variable the environment
+  doesn't define blocks Send and says which. In the JSON body a value inside
+  a string is escaped, and one outside a string goes in as written, so
+  `{{amount}}` can be a number. Mark a variable **Secret** and its value is
+  masked, stays out of saved requests and run history, and shows as
+  `{{name}}` in the URL bar and Code tab while Send uses it.
 - **C# SDK and PowerShell (Xrm) code** ([#232]). Two new Code tab formats
   write the request as Dataverse SDK calls instead of an HTTP call.
   **C# SDK** uses `ServiceClient`: a `QueryExpression` for a query (with
@@ -94,6 +106,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 [#225]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/225
 [#232]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/232
+[#227]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/227
 [#233]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/233
 [#429]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/429
 [#431]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/431

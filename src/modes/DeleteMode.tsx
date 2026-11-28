@@ -111,6 +111,7 @@ import { recordStatus } from '../primitives/clauseStatus';
 import { isColumnInScope, useAdvancedFindOnly } from '../state/metadataScope';
 import { addRun, useRecentRuns } from '../state/runHistory';
 import { useImportedRequest } from '../state/modeHandoff';
+import { useResolvedState } from '../host/requestVariables';
 import { importDelete } from '../engine/curlImport/applyImport';
 import { composeHeaderItems } from '../engine/requestHeaders';
 import { BatchTransportNote } from '../primitives/BatchTransportNote';
@@ -139,6 +140,11 @@ export function DeleteMode({ themeMode }: { themeMode: ThemeMode }) {
   const type = findRequestType('delete');
   const draft = useModeDraft('delete', deserializeDelete, initialState);
   const [state, setState] = useState(draft.state);
+  // Variables (#227): `sent` has every {{name}} resolved, for validation and
+  // Execute; `shown` keeps secrets as written, for the URL bar, Code tab and
+  // run history. Drafts and saved requests keep `state`, placeholders and all.
+  const vars = useResolvedState(state);
+  const { sent, shown } = vars;
   // Live-metadata subscription so child editors re-render when columns/relationships land.
   // The live table is a memo dependency below: build*() reads metadata via
   // findTable(), which is empty until the fetch lands — keying on `state`
@@ -159,7 +165,7 @@ export function DeleteMode({ themeMode }: { themeMode: ThemeMode }) {
   const [lastSavedHash, setLastSavedHash] = useState<string | null>(draft.lastSavedHash);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const built = useMemo(() => buildDelete(state), [state, liveTable]);
+  const built = useMemo(() => buildDelete(shown), [shown, liveTable]);
   const tbl = findTable(state.table);
 
   // ── Live row preview ──
@@ -188,14 +194,16 @@ export function DeleteMode({ themeMode }: { themeMode: ThemeMode }) {
   const [pickedRowLoading, setPickedRowLoading] = useState(false);
   const [pickedRowError, setPickedRowError] = useState<string | null>(null);
 
+  // The resolved record id (#227): a {{name}} that isn't a GUID isn't fetched.
+  const sentRecordId = sent.recordId;
   useEffect(() => {
     let cancelled = false;
     setPickedRowError(null);
-    if (!state.recordId || !state.table || !tbl) {
+    if (!sentRecordId || !state.table || !tbl) {
       setPickedRow(null);
       return;
     }
-    if (!isValidGuid(state.recordId)) {
+    if (!isValidGuid(sentRecordId)) {
       setPickedRow(null);
       return;
     }
@@ -221,7 +229,7 @@ export function DeleteMode({ themeMode }: { themeMode: ThemeMode }) {
     // Use the same URL form as executeRetrieveSingle (leading slash).
     // PPTB's queryData accepts both forms in different paths but the
     // single-record form is more reliable with the leading slash.
-    const url = `/${tbl.entitySetName}(${state.recordId})?$select=${[...cols].join(',')}`;
+    const url = `/${tbl.entitySetName}(${sentRecordId})?$select=${[...cols].join(',')}`;
     // Drop the previous record's row before fetching, so its name can't be
     // offered for the typed confirmation while this fetch is in flight (#46).
     setPickedRow(null);
@@ -260,7 +268,7 @@ export function DeleteMode({ themeMode }: { themeMode: ThemeMode }) {
     return () => {
       cancelled = true;
     };
-  }, [state.recordId, state.table, tbl]);
+  }, [sentRecordId, state.table, tbl]);
 
   // Picker-primary wins over fetch-derived primary. The fetch is only
   // for the secondary identifier (accountnumber etc.) in the danger card.
@@ -365,35 +373,37 @@ export function DeleteMode({ themeMode }: { themeMode: ThemeMode }) {
     // step-id + flow-suppress advisories into the same Advisory shape).
     out.push(...detectBypassAdvisories(state.bypass, 'bypass'));
 
-    if (state.table && state.recordId && !isValidGuid(state.recordId)) {
+    if (state.table && sent.recordId && !isValidGuid(sent.recordId)) {
       out.push({
         id: 'del-bad-guid',
         severity: 'error',
         source: 'validation',
         focusNode: 'target',
         title: 'Invalid record id',
-        body: `"${state.recordId}" isn't a valid GUID. DELETE will fail at the wire.`,
+        body: `"${shown.recordId}" isn't a valid GUID. DELETE will fail at the wire.`,
       });
     }
 
     return out;
-  }, [state.bypass, state.table, state.recordId]);
+  }, [state.bypass, state.table, sent.recordId, shown.recordId]);
 
   const bypassBlocker = disabledReasonFromAdvisories(advisories);
 
+  // Checked on the resolved request (#227); the typed confirmation is UI, so
+  // it stays on `state`.
   const disabledReason = !tbl
     ? 'Pick a target table first.'
-    : !state.recordId
+    : !sent.recordId
       ? 'Pick a record to delete.'
-      : !isValidGuid(state.recordId)
+      : !isValidGuid(sent.recordId)
         ? 'Record id is not a valid GUID.'
-        : state.scope.kind === 'single-property' && !state.scope.column
+        : sent.scope.kind === 'single-property' && !sent.scope.column
           ? 'Pick a column to clear.'
-          : state.scope.kind === 'whole-row' &&
-              state.concurrency.kind === 'etag' &&
-              etagProblem(state.concurrency.etag)
-            ? etagProblem(state.concurrency.etag)
-            : state.headers.some((h) => h.enabled && !h.name)
+          : sent.scope.kind === 'whole-row' &&
+              sent.concurrency.kind === 'etag' &&
+              etagProblem(sent.concurrency.etag)
+            ? etagProblem(sent.concurrency.etag)
+            : sent.headers.some((h) => h.enabled && !h.name)
               ? 'Fix empty header name.'
               : requireTypedConfirm && pickedRowLoading && !pickedPrimaryFromPicker
                 ? 'Loading the record…'
@@ -407,7 +417,7 @@ export function DeleteMode({ themeMode }: { themeMode: ThemeMode }) {
 
   const onExecute = async () => {
     setLoading(true);
-    const res = await runtime.delete(state, headerItemsToObject(effectiveHeaders, null));
+    const res = await runtime.delete(sent, headerItemsToObject(composeHeaderItems(sent), null));
     setResult(res);
     setLoading(false);
     setTab('results');
@@ -428,7 +438,7 @@ export function DeleteMode({ themeMode }: { themeMode: ThemeMode }) {
     setState((s) => ({ ...s, dirty: new Set(), confirmText: '', acknowledged: false }));
   };
 
-  const effectiveHeaders = useMemo(() => composeHeaderItems(state), [state]);
+  const effectiveHeaders = useMemo(() => composeHeaderItems(shown), [shown]);
 
   const scopeBadge =
     state.scope.kind === 'whole-row' ? 'row' : `clear ${state.scope.column ?? '?'}`;
@@ -461,7 +471,7 @@ export function DeleteMode({ themeMode }: { themeMode: ThemeMode }) {
             ? primaryName || `${tbl?.displayName ?? ''} (selected)`
             : 'Pick a record',
           // The one badge rule (#296, #417), as the drawer's blockers say it.
-          status: recordStatus(state.recordId, !!tbl),
+          status: recordStatus(sent.recordId, !!tbl),
           dirty: state.dirty.has('target'),
         },
         {
@@ -700,6 +710,7 @@ export function DeleteMode({ themeMode }: { themeMode: ThemeMode }) {
           onExecute={onExecute}
           advisories={advisories}
           onAdvisoryFocus={setActivePath}
+          variables={vars}
         />
       }
     >
@@ -714,7 +725,7 @@ export function DeleteMode({ themeMode }: { themeMode: ThemeMode }) {
             writeContext={{
               operation: 'delete',
               table: state.table,
-              recordId: state.recordId,
+              recordId: sent.recordId,
               recordName: primaryName,
               clearedColumn: state.scope.kind === 'single-property' ? state.scope.column : null,
             }}

@@ -70,6 +70,7 @@ import { useLatestCallback } from '../primitives/useLatestCallback';
 import { missingRequiredColumns, rawBodyBlocker } from '../engine/fieldBody';
 import { addRun, useRecentRuns } from '../state/runHistory';
 import { useImportedRequest } from '../state/modeHandoff';
+import { useResolvedState } from '../host/requestVariables';
 import { importCreate } from '../engine/curlImport/applyImport';
 import { composeHeaderItems } from '../engine/requestHeaders';
 import { requiredStatus } from '../primitives/clauseStatus';
@@ -101,6 +102,11 @@ export function CreateMode({ themeMode }: { themeMode: ThemeMode }) {
   const type = findRequestType('create');
   const draft = useModeDraft('create', deserializeCreate, initialState);
   const [state, setState] = useState(draft.state);
+  // Variables (#227): `sent` has every {{name}} resolved, for validation and
+  // Execute; `shown` keeps secrets as written, for the URL bar, Code tab and
+  // run history. Drafts and saved requests keep `state`, placeholders and all.
+  const vars = useResolvedState(state);
+  const { sent, shown } = vars;
   // Live-metadata subscription so child editors re-render when columns/relationships land.
   // The live table is a memo dependency below: build*() reads metadata via
   // findTable(), which is empty until the fetch lands — keying on `state`
@@ -121,9 +127,11 @@ export function CreateMode({ themeMode }: { themeMode: ThemeMode }) {
   const [lastSavedHash, setLastSavedHash] = useState<string | null>(draft.lastSavedHash);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const built = useMemo(() => buildCreate(state), [state, liveTable]);
+  const built = useMemo(() => buildCreate(shown), [shown, liveTable]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const body = useMemo(() => buildCreateBody(state), [state, liveTable]);
+  const body = useMemo(() => buildCreateBody(shown), [shown, liveTable]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
+  const sentBody = useMemo(() => buildCreateBody(sent), [sent, liveTable]);
   const tbl = findTable(state.table);
 
   const markDirty = (id: string) =>
@@ -174,13 +182,13 @@ export function CreateMode({ themeMode }: { themeMode: ThemeMode }) {
     return missingRequiredColumns(
       tbl,
       tbl.columns,
-      state.rawBody,
-      state.fieldValues,
-      state.nullFields,
+      sent.rawBody,
+      sent.fieldValues,
+      sent.nullFields,
     ).map((c) => c.logicalName);
-  }, [tbl, state.rawBody, state.fieldValues, state.nullFields]);
+  }, [tbl, sent.rawBody, sent.fieldValues, sent.nullFields]);
 
-  const jsonBlocker = rawBodyBlocker(state.rawBody);
+  const jsonBlocker = rawBodyBlocker(sent.rawBody);
   // Execute blockers, as advisories with a way to the fix (#294).
   const blockers = firstBlocker([
     { when: !tbl, id: 'create-table', title: 'Pick a target table first.', focusNode: 'target' },
@@ -198,7 +206,7 @@ export function CreateMode({ themeMode }: { themeMode: ThemeMode }) {
       focusNode: 'headers',
     },
     {
-      when: Object.keys(body).length === 0,
+      when: Object.keys(sentBody).length === 0,
       id: 'create-empty-body',
       title: 'Body is empty — set at least one field.',
       focusNode: 'fieldset',
@@ -208,7 +216,7 @@ export function CreateMode({ themeMode }: { themeMode: ThemeMode }) {
   // ── Execute ──
   const onExecute = async () => {
     setLoading(true);
-    const res = await runtime.create(state, headerItemsToObject(headers, null));
+    const res = await runtime.create(sent, headerItemsToObject(composeHeaderItems(sent), null));
     setResult(res);
     setLoading(false);
     setTab('results');
@@ -227,7 +235,7 @@ export function CreateMode({ themeMode }: { themeMode: ThemeMode }) {
   };
 
   // ── Headers (auto-toggle MSCRM.SuppressDuplicateDetection + bypass composer) ──
-  const headers = useMemo(() => composeHeaderItems(state), [state]);
+  const headers = useMemo(() => composeHeaderItems(shown), [shown]);
 
   // ── Advisories — bypass family ──
   const bypassAdvisories = useMemo(
@@ -547,6 +555,7 @@ export function CreateMode({ themeMode }: { themeMode: ThemeMode }) {
           onExecute={onExecute}
           advisories={advisories}
           onAdvisoryFocus={setActivePath}
+          variables={vars}
         />
       }
     >

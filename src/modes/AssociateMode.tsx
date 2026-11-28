@@ -80,6 +80,7 @@ import { useLatestCallback } from '../primitives/useLatestCallback';
 import { invalidUrlPartReason } from '../primitives/urlParts';
 import { disabledReasonFromAdvisories, firstBlocker } from '../primitives/advisories';
 import { addRun, useRecentRuns } from '../state/runHistory';
+import { useResolvedState } from '../host/requestVariables';
 
 // Empty initial state. The user picks a table → record → nav property →
 // target(s) before the request can fire. Seeding with a mock account id
@@ -100,6 +101,11 @@ export function AssociateMode({ themeMode }: { themeMode: ThemeMode }) {
   const type = findRequestType('associate');
   const draft = useModeDraft('associate', deserializeAssociate, initialState);
   const [state, setState] = useState(draft.state);
+  // Variables (#227): `sent` has every {{name}} resolved, for validation and
+  // Execute; `shown` keeps secrets as written, for the URL bar, Code tab and
+  // run history. Drafts and saved requests keep `state`, placeholders and all.
+  const vars = useResolvedState(state);
+  const { sent, shown } = vars;
   // Live-metadata subscription so child editors re-render when columns/relationships land.
   // The live table is a memo dependency below: build*() reads metadata via
   // findTable(), which is empty until the fetch lands — keying on `state`
@@ -125,11 +131,11 @@ export function AssociateMode({ themeMode }: { themeMode: ThemeMode }) {
   const [sourceName, setSourceName] = useState<string>('');
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const built = useMemo(() => buildAssociate(state), [state, liveTable]);
+  const built = useMemo(() => buildAssociate(shown), [shown, liveTable]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const body = useMemo(() => buildAssociateBody(state), [state, liveTable]);
+  const body = useMemo(() => buildAssociateBody(shown), [shown, liveTable]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const requests = useMemo(() => buildAssociateRequests(state), [state, liveTable]);
+  const requests = useMemo(() => buildAssociateRequests(shown), [shown, liveTable]);
 
   const tbl = findTable(state.table);
   const nav = state.navProperty
@@ -159,16 +165,16 @@ export function AssociateMode({ themeMode }: { themeMode: ThemeMode }) {
   // Ids and names that go into the URL as-is (#221).
   const urlPartProblem = invalidUrlPartReason(
     [
-      ['Source record id', state.sourceId],
-      ...state.targets.map((id) => ['Target record id', id] as const),
+      ['Source record id', sent.sourceId],
+      ...sent.targets.map((id) => ['Target record id', id] as const),
     ],
-    [['Navigation property', state.navProperty]],
+    [['Navigation property', sent.navProperty]],
   );
   // Execute blockers, as advisories with a way to the fix (#294).
   const advisories = firstBlocker([
     { when: !tbl, id: 'assoc-table', title: 'Pick a source table first.', focusNode: 'source' },
     {
-      when: !state.sourceId,
+      when: !sent.sourceId,
       id: 'assoc-source',
       title: 'Pick a source record.',
       focusNode: 'source',
@@ -192,7 +198,7 @@ export function AssociateMode({ themeMode }: { themeMode: ThemeMode }) {
       focusNode: 'targets',
     },
     {
-      when: state.headers.some((h) => h.enabled && !h.name),
+      when: sent.headers.some((h) => h.enabled && !h.name),
       id: 'assoc-header-name',
       title: 'Fix empty header name.',
       focusNode: 'headers',
@@ -212,7 +218,7 @@ export function AssociateMode({ themeMode }: { themeMode: ThemeMode }) {
 
   const onExecute = async () => {
     setLoading(true);
-    const res = await runtime.associate(state, headerItemsToObject(state.headers, null));
+    const res = await runtime.associate(sent, headerItemsToObject(sent.headers, null));
     setResult(res);
     setLoading(false);
     setTab('results');
@@ -498,7 +504,7 @@ export function AssociateMode({ themeMode }: { themeMode: ThemeMode }) {
   }
 
   // Single-valued: the PATCH carries If-Match: *, as DRS sends it (#254).
-  const headersMap = relateRequestHeaders(method, headerItemsToObject(state.headers, null));
+  const headersMap = relateRequestHeaders(method, headerItemsToObject(shown.headers, null));
   const codeInputs = {
     method,
     built,
@@ -551,6 +557,7 @@ export function AssociateMode({ themeMode }: { themeMode: ThemeMode }) {
           onExecute={onExecute}
           advisories={advisories}
           onAdvisoryFocus={setActivePath}
+          variables={vars}
         />
       }
     >
@@ -569,7 +576,8 @@ export function AssociateMode({ themeMode }: { themeMode: ThemeMode }) {
             writeContext={{
               operation: 'associate',
               table: state.table,
-              recordId: state.sourceId,
+              // The record that was linked, not its {{name}} (#227).
+              recordId: sent.sourceId,
               recordName: sourceName || null,
               navProperty: state.navProperty ?? undefined,
               targetCount: state.targets.length,

@@ -72,6 +72,7 @@ import { invalidUrlPartReason } from '../primitives/urlParts';
 import { recordStatus } from '../primitives/clauseStatus';
 import { disabledReasonFromAdvisories, firstBlocker } from '../primitives/advisories';
 import { addRun, useRecentRuns } from '../state/runHistory';
+import { useResolvedState } from '../host/requestVariables';
 
 // Workflow shape used by the picker — the wire response fields are
 // camelCased differently per the OData convention (workflowid not Id, etc).
@@ -98,6 +99,11 @@ export function ExecuteWorkflowMode({ themeMode }: { themeMode: ThemeMode }) {
   const type = findRequestType('exec-workflow');
   const draft = useModeDraft('exec-workflow', deserializeExecuteWorkflow, initialState);
   const [state, setState] = useState(draft.state);
+  // Variables (#227): `sent` has every {{name}} resolved, for validation and
+  // Execute; `shown` keeps secrets as written, for the URL bar, Code tab and
+  // run history. Drafts and saved requests keep `state`, placeholders and all.
+  const vars = useResolvedState(state);
+  const { sent, shown } = vars;
   const [activePath, setActivePath] = useState<string>('pick');
   const [tab, setTab] = useState<MainTab>('builder');
   const [result, setResult] = useState<ExecResult | null>(null);
@@ -105,8 +111,8 @@ export function ExecuteWorkflowMode({ themeMode }: { themeMode: ThemeMode }) {
   // Kept across reloads, per environment (#226).
   const [recents, setRecents] = useRecentRuns('exec-workflow');
 
-  const built = useMemo(() => buildExecuteWorkflow(state), [state]);
-  const body = useMemo(() => buildExecuteWorkflowBody(state), [state]);
+  const built = useMemo(() => buildExecuteWorkflow(shown), [shown]);
+  const body = useMemo(() => buildExecuteWorkflowBody(shown), [shown]);
 
   // Live workflow list — fetch from the `workflows` table. Filter:
   //   type eq 1        → Definition (not an Activation Copy)
@@ -166,7 +172,7 @@ export function ExecuteWorkflowMode({ themeMode }: { themeMode: ThemeMode }) {
     };
   }, [workflowsReload]);
 
-  const wf = state.workflowId ? workflows.find((w) => w.id === state.workflowId) : undefined;
+  const wf = sent.workflowId ? workflows.find((w) => w.id === sent.workflowId) : undefined;
   // Warm the workflow's primary-entity metadata as soon as a workflow is
   // picked. findTable() reads synchronously from the live registry; the
   // hook below kicks off the fetch when needed and triggers a re-render
@@ -200,20 +206,20 @@ export function ExecuteWorkflowMode({ themeMode }: { themeMode: ThemeMode }) {
 
   // Ids and names that go into the URL as-is (#221).
   const urlPartProblem = invalidUrlPartReason([
-    ['Workflow id', state.workflowId],
-    ['Record id', state.entityId],
+    ['Workflow id', sent.workflowId],
+    ['Record id', sent.entityId],
   ]);
   // Execute blockers, as advisories with a way to the fix (#294).
   const advisories = firstBlocker([
     { when: !wf, id: 'workflow-pick', title: 'Pick a workflow.', focusNode: 'pick' },
     {
-      when: !state.entityId,
+      when: !sent.entityId,
       id: 'workflow-record',
       title: `Pick a ${wf?.primaryEntity} record to run the workflow on.`,
       focusNode: 'target',
     },
     {
-      when: state.headers.some((h) => h.enabled && !h.name),
+      when: sent.headers.some((h) => h.enabled && !h.name),
       id: 'workflow-header-name',
       title: 'Fix empty header name.',
       focusNode: 'headers',
@@ -229,7 +235,7 @@ export function ExecuteWorkflowMode({ themeMode }: { themeMode: ThemeMode }) {
 
   const onExecute = async () => {
     setLoading(true);
-    const res = await runtime.workflow(state, headerItemsToObject(state.headers, null));
+    const res = await runtime.workflow(sent, headerItemsToObject(sent.headers, null));
     setResult(res);
     setLoading(false);
     setTab('results');
@@ -349,7 +355,7 @@ export function ExecuteWorkflowMode({ themeMode }: { themeMode: ThemeMode }) {
           iconFilled: Table20Filled,
           label: state.entityId ? `${tbl?.displayName ?? ''} (selected)` : 'Pick a record',
           // The one badge rule (#296, #417), as the drawer's blockers say it.
-          status: recordStatus(state.entityId, !!wf),
+          status: recordStatus(sent.entityId, !!wf),
           badgeAppearance: 'ghost' as const,
           dirty: state.dirty.has('target'),
         },
@@ -443,7 +449,7 @@ export function ExecuteWorkflowMode({ themeMode }: { themeMode: ThemeMode }) {
       break;
   }
 
-  const headersMap = headerItemsToObject(state.headers, null);
+  const headersMap = headerItemsToObject(shown.headers, null);
   const codeInputs = {
     method: 'POST',
     built,
@@ -490,6 +496,7 @@ export function ExecuteWorkflowMode({ themeMode }: { themeMode: ThemeMode }) {
           onExecute={onExecute}
           advisories={advisories}
           onAdvisoryFocus={setActivePath}
+          variables={vars}
         />
       }
     >
@@ -504,7 +511,8 @@ export function ExecuteWorkflowMode({ themeMode }: { themeMode: ThemeMode }) {
             writeContext={{
               operation: 'workflow',
               table: wf?.primaryEntity ?? '',
-              recordId: state.entityId,
+              // The record the workflow ran on, not its {{name}} (#227).
+              recordId: sent.entityId,
               recordName: entityRecordName || null,
               operationName: wf?.name ?? undefined,
             }}

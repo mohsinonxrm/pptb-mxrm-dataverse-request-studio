@@ -56,7 +56,9 @@ import {
   Tooltip,
 } from '@fluentui/react-components';
 import { Dismiss16Regular, Warning20Filled, CheckmarkCircle16Filled } from '@fluentui/react-icons';
-import { parseGuid } from './guid';
+import { isRecordGuid, parseGuid } from './guid';
+import { hasPlaceholder, placeholdersIn, resolveText } from '../engine/variables';
+import { useVariables } from '../host/requestVariables';
 import { findTable } from '../metadata/metadata';
 import {
   fetchRecordName,
@@ -109,6 +111,9 @@ function useRemembered<K extends keyof PickerMemory>(
 // For comparing ids from different sources (picked row vs. saved request).
 const normalizeGuid = (s: string): string => parseGuid(s) ?? s.trim().toLowerCase();
 
+// A `{{name}}` variable in place of the id (#227): the mode resolves it.
+const isVariableId = (s: string | null | undefined): boolean => !!s && hasPlaceholder(s);
+
 export function RecordPicker({
   table,
   selectedId,
@@ -129,7 +134,11 @@ export function RecordPicker({
   // The mode toggle defaults to 'search'. If a caller hydrates with just
   // a GUID (e.g. a saved request that only has the id, no name), they
   // can hit "By GUID" to see the raw value and edit it.
-  const [mode, setMode] = useRemembered(memoryKey, 'mode', (stored) => stored ?? 'search');
+  const [mode, setMode] = useRemembered(
+    memoryKey,
+    'mode',
+    (stored) => stored ?? (isVariableId(selectedId) ? 'guid' : 'search'),
+  );
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -223,7 +232,7 @@ function SearchPicker({
   const lookupVersion = useLookupRecordsVersion();
   const [, setRelabeled] = useState(0);
   useEffect(() => {
-    if (lookupVersion === 0 || !selectedId || !tbl) return;
+    if (lookupVersion === 0 || !selectedId || !tbl || isVariableId(selectedId)) return;
     let cancelled = false;
     fetchRecordName(tbl, selectedId)
       .then((name) => {
@@ -261,7 +270,9 @@ function SearchPicker({
     normalizeGuid(lastResolvedRef.current.id) === normalizeGuid(selectedId)
       ? lastResolvedRef.current.primary
       : null;
-  const selectedLabel = resolvedForSelection ?? (selectedId ? `(${selectedId.slice(0, 8)}…)` : '');
+  const selectedLabel =
+    resolvedForSelection ??
+    (!selectedId ? '' : isVariableId(selectedId) ? selectedId : `(${selectedId.slice(0, 8)}…)`);
   const displayValue = userIsTyping ? search : selectedLabel;
 
   const onClear = () => {
@@ -402,11 +413,25 @@ function GuidPicker({
   }, [selectedId]);
 
   const normalized = useMemo(() => parseGuid(raw), [raw]);
-  const valid = !raw.trim() || normalized !== null;
+  const variable = normalized === null && isVariableId(raw) ? raw.trim() : null;
+  const valid = !raw.trim() || normalized !== null || variable !== null;
+  const { map } = useVariables();
+  const resolvedVariable = variable !== null ? resolveText(variable, map) : null;
+  const variableProblem =
+    variable === null
+      ? null
+      : hasPlaceholder(resolvedVariable ?? '')
+        ? `${variable} isn't defined for this environment. Add it in Variables.`
+        : // The dashed form only: the modes put the resolved value into the URL as-is.
+          !isRecordGuid(resolvedVariable)
+          ? map.get(placeholdersIn(variable)[0] ?? '')?.secret
+            ? `${variable} (secret) isn't a GUID in the 8-4-4-4-12 form.`
+            : `${variable} is "${resolvedVariable}", which isn't a GUID in the 8-4-4-4-12 form.`
+          : null;
 
   const onChange = (next: string) => {
     setRaw(next);
-    const id = parseGuid(next);
+    const id = parseGuid(next) ?? (isVariableId(next) ? next.trim() : null);
     if (id === lastEmittedRef.current) return;
     lastEmittedRef.current = id;
     onPick(id ? { id, primary: '' } : null);
@@ -419,7 +444,7 @@ function GuidPicker({
         onChange={(_, d) => onChange(d.value)}
         placeholder="00000000-0000-0000-0000-000000000000"
         contentAfter={
-          !raw ? null : !valid ? (
+          !raw ? null : !valid || variableProblem ? (
             <Warning20Filled style={{ color: tokens.colorPaletteRedForeground1 }} />
           ) : (
             <CheckmarkCircle16Filled style={{ color: tokens.colorPaletteGreenForeground1 }} />
@@ -429,8 +454,21 @@ function GuidPicker({
       />
       {raw && !valid && (
         <Caption1 style={{ color: tokens.colorPaletteRedForeground1 }}>
-          Not a valid GUID — use the 8-4-4-4-12 form (braces optional) or 32 hex digits. No record
-          is targeted until this is fixed.
+          Not a valid GUID — use the 8-4-4-4-12 form (braces optional), 32 hex digits, or a{' '}
+          <code>{'{{variable}}'}</code>. No record is targeted until this is fixed.
+        </Caption1>
+      )}
+      {variable !== null && (
+        <Caption1
+          style={{
+            color: variableProblem
+              ? tokens.colorPaletteRedForeground1
+              : tokens.colorNeutralForeground3,
+            fontFamily: variableProblem ? undefined : tokens.fontFamilyMonospace,
+          }}
+        >
+          {variableProblem ??
+            `= ${map.get(placeholdersIn(variable)[0] ?? '')?.secret ? '•••• (secret)' : resolvedVariable}`}
         </Caption1>
       )}
       {raw && valid && normalized && (

@@ -98,6 +98,7 @@ import { useLatestCallback } from '../primitives/useLatestCallback';
 import { invalidUrlPartReason } from '../primitives/urlParts';
 import { recordStatus } from '../primitives/clauseStatus';
 import { addRun, useRecentRuns } from '../state/runHistory';
+import { useResolvedState } from '../host/requestVariables';
 
 const initialState = (): ManageFileState => ({
   // Empty initial state — user picks table + record + file column from live
@@ -131,6 +132,11 @@ export function ManageFileMode({ themeMode }: { themeMode: ThemeMode }) {
   const type = findRequestType('manage-file');
   const draft = useModeDraft('manage-file', deserializeManageFile, initialState);
   const [state, setState] = useState(draft.state);
+  // Variables (#227): `sent` has every {{name}} resolved, for validation and
+  // Execute; `shown` keeps secrets as written, for the URL bar, Code tab and
+  // run history. Drafts and saved requests keep `state`, placeholders and all.
+  const vars = useResolvedState(state);
+  const { sent, shown } = vars;
   // Live-metadata subscription so child editors re-render when columns/relationships land.
   // The live table is a memo dependency below: build*() reads metadata via
   // findTable(), which is empty until the fetch lands — keying on `state`
@@ -145,9 +151,9 @@ export function ManageFileMode({ themeMode }: { themeMode: ThemeMode }) {
   const [recents, setRecents] = useRecentRuns('manage-file');
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const built = useMemo(() => buildManageFile(state), [state, liveTable]);
+  const built = useMemo(() => buildManageFile(shown), [shown, liveTable]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const pipeline = useMemo(() => manageFilePipeline(state), [state, liveTable]);
+  const pipeline = useMemo(() => manageFilePipeline(shown), [shown, liveTable]);
   const tbl = findTable(state.table);
   const fileCol = useMemo(
     () =>
@@ -173,36 +179,36 @@ export function ManageFileMode({ themeMode }: { themeMode: ThemeMode }) {
 
   // Ids and names that go into the URL as-is (#221).
   const urlPartProblem = invalidUrlPartReason(
-    [['Record id', state.recordId]],
-    [['File column', state.fileColumn]],
+    [['Record id', sent.recordId]],
+    [['File column', sent.fileColumn]],
   );
   // Execute blockers, as advisories with a way to the fix (#294).
   const blockers = firstBlocker([
     { when: !tbl, id: 'file-table', title: 'Pick a target table first.', focusNode: 'target' },
     {
-      when: !state.recordId,
+      when: !sent.recordId,
       id: 'file-record',
       title: 'Pick a source record.',
       focusNode: 'target',
     },
     {
-      when: !state.fileColumn,
+      when: !sent.fileColumn,
       id: 'file-column',
       title: 'Pick a file column.',
       focusNode: 'column',
     },
     {
       when:
-        state.operation === 'upload' &&
-        state.source.kind === 'file' &&
-        !state.bodyBase64 &&
-        !state.fileName,
+        sent.operation === 'upload' &&
+        sent.source.kind === 'file' &&
+        !sent.bodyBase64 &&
+        !sent.fileName,
       id: 'file-upload-source',
       title: 'Choose a file to upload.',
       focusNode: 'source',
     },
     {
-      when: state.headers.some((h) => h.enabled && !h.name),
+      when: sent.headers.some((h) => h.enabled && !h.name),
       id: 'file-header-name',
       title: 'Fix empty header name.',
       focusNode: 'headers',
@@ -221,7 +227,7 @@ export function ManageFileMode({ themeMode }: { themeMode: ThemeMode }) {
 
   const onExecute = async () => {
     setLoading(true);
-    const res = await runtime.manageFile(state);
+    const res = await runtime.manageFile(sent);
     setResult(res);
     setLoading(false);
     setTab('results');
@@ -369,7 +375,7 @@ export function ManageFileMode({ themeMode }: { themeMode: ThemeMode }) {
           iconFilled: Table20Filled,
           label: state.recordId ? `${tbl?.displayName ?? ''} (selected)` : 'Pick a record',
           // The one badge rule (#296, #417), as the drawer's blockers say it.
-          status: recordStatus(state.recordId, !!tbl),
+          status: recordStatus(sent.recordId, !!tbl),
           badgeAppearance: 'ghost' as const,
           dirty: state.dirty.has('target'),
         },
@@ -575,7 +581,7 @@ export function ManageFileMode({ themeMode }: { themeMode: ThemeMode }) {
       break;
   }
 
-  const headersMap = headerItemsToObject(state.headers, null);
+  const headersMap = headerItemsToObject(shown.headers, null);
   const codeInputs = {
     method: firstStepMethod,
     built,
@@ -626,6 +632,7 @@ export function ManageFileMode({ themeMode }: { themeMode: ThemeMode }) {
           onExecute={onExecute}
           advisories={[...blockers, ...advisories]}
           onAdvisoryFocus={setActivePath}
+          variables={vars}
         />
       }
     >
@@ -640,7 +647,7 @@ export function ManageFileMode({ themeMode }: { themeMode: ThemeMode }) {
             writeContext={{
               operation: 'manage-file',
               table: state.table,
-              recordId: state.recordId,
+              recordId: shown.recordId,
               recordName: recordName || null,
               fileOperation: state.operation,
               columnName: state.fileColumn ?? undefined,

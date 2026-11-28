@@ -177,6 +177,15 @@ has C# / HTTP / Python / PPTB.
   bypass headers on Associate / Disassociate; the Headers pane marks the
   rest as Code tab only. `Authorization` / `Cookie` headers are never sent,
   saved or exported.
+- **Request variables** — Write `{{name}}` in a record id (By GUID), a text
+  field, a filter value, an alternate-key value, a header, a Batch item or the
+  JSON body, and set its value in More actions → **Variables…** (or the `{x}`
+  button in the URL bar). Values are per environment, kept in ToolBox's
+  settings; the URL bar, Code tab and Send use them, and saved requests keep
+  the `{{name}}`. A **Secret** variable is masked, never saved with a request
+  or in run history, and shows as `{{name}}` in the URL bar and Code tab.
+  Number, choice, yes/no and lookup values take a variable through the JSON
+  body.
 - **Import a cURL command** — More actions → **Import cURL command…** opens a
   pasted `curl` command (a browser's Copy as cURL, or DRS's own cURL code) in
   the mode that sends it: Retrieve Multiple / Single, Create, Update, Upsert,
