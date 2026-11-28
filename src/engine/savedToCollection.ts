@@ -75,6 +75,7 @@ import {
   type SerializedManageAttachmentState,
 } from '../state/savedRequests';
 import { UPLOAD_URL_VAR, type CollectionItem, type CollectionRequest } from './collectionFormats';
+import { tokenizeDeep, untokenize } from './variables';
 
 // Execute-time headers for a mode state (#244): one composer for Execute,
 // the Code tab and every export.
@@ -111,7 +112,12 @@ function pipelineSteps(
 }
 
 export type SavedConversion =
-  | { ok: true; item: CollectionItem }
+  | {
+      ok: true;
+      item: CollectionItem;
+      /** The `{{name}}` variables the request uses (#227), in first-seen order. */
+      variables: string[];
+    }
   | { ok: false; name: string; reason: string };
 
 function single(
@@ -131,6 +137,7 @@ function single(
   return {
     ok: true,
     item: { kind: 'request', name: entry.name, method, path: url, headers, body },
+    variables: [],
   };
 }
 
@@ -139,7 +146,7 @@ function multi(entry: SavedRequest, steps: CollectionRequest[]): SavedConversion
     return { ok: false, name: entry.name, reason: 'the request is incomplete' };
   }
   if (steps.length === 1) {
-    return { ok: true, item: { kind: 'request', ...steps[0], name: entry.name } };
+    return { ok: true, item: { kind: 'request', ...steps[0], name: entry.name }, variables: [] };
   }
   return {
     ok: true,
@@ -149,11 +156,48 @@ function multi(entry: SavedRequest, steps: CollectionRequest[]): SavedConversion
       description: `${steps.length} requests, run in order.`,
       steps,
     },
+    variables: [],
   };
 }
 
-/** Convert one saved entry into a collection request (or folder of steps). */
+/** JSON-text properties of a saved state (the raw body), for the tokens. */
+const JSON_FIELDS = ['rawBody', 'body'];
+
+/**
+ * Convert one saved entry into a collection request (or folder of steps).
+ * `{{name}}` variables (#227) are kept for the other client: each is swapped
+ * for a token the builders pass through unchanged, then put back, and the
+ * names are returned so the collection can define them.
+ */
 export function savedToCollectionItem(entry: SavedRequest): SavedConversion {
+  const { value: state, names } = tokenizeDeep(entry.state, JSON_FIELDS);
+  if (names.length === 0) return convert(entry);
+  const converted = convert({ ...entry, state });
+  if (!converted.ok) return converted;
+  const restore = (r: CollectionRequest): CollectionRequest => ({
+    ...r,
+    path: untokenize(r.path, names),
+    headers: Object.fromEntries(
+      Object.entries(r.headers).map(([k, v]) => [k, untokenize(v, names)]),
+    ),
+    // A JSON body goes out as text, so a placeholder outside a string stays
+    // unquoted (`"revenue": {{amount}}`).
+    ...(r.body != null && typeof r.body === 'object'
+      ? { body: untokenize(JSON.stringify(r.body, null, 2), names), json: true }
+      : typeof r.body === 'string'
+        ? { body: untokenize(r.body, names) }
+        : {}),
+    ...(r.description ? { description: untokenize(r.description, names) } : {}),
+  });
+  const it = converted.item;
+  const item: CollectionItem =
+    it.kind === 'folder'
+      ? { ...it, steps: it.steps.map(restore) }
+      : { ...restore(it), kind: 'request' };
+  return { ok: true, item, variables: names };
+}
+
+function convert(entry: SavedRequest): SavedConversion {
   try {
     switch (entry.modeId) {
       case 'retrieve-multiple': {

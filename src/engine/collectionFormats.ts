@@ -22,6 +22,8 @@ export interface CollectionRequest {
   headers: Record<string, string>;
   /** JSON object for JSON requests, or a text placeholder (binary steps). */
   body?: Record<string, unknown> | string;
+  /** A string `body` is JSON text (it holds `{{name}}` placeholders, #227). */
+  json?: boolean;
   description?: string;
 }
 
@@ -35,7 +37,43 @@ export interface CollectionInput {
   /** `https://<org host>` — becomes the `baseUrl` variable. */
   baseUrl: string;
   items: CollectionItem[];
+  /**
+   * The `{{name}}` variables the requests use (#227), defined in the
+   * collection. A secret's value is always empty: fill it in the client.
+   */
+  variables?: CollectionVariable[];
 }
+
+export interface CollectionVariable {
+  name: string;
+  value: string;
+  secret?: boolean;
+}
+
+/** Names the collection defines itself; a request variable can't reuse them. */
+const RESERVED = new Set(['baseUrl', 'accessToken', 'uploadUrl']);
+
+/** The request variables to define: no reserved or duplicate names, secrets emptied. */
+function userVariables(input: CollectionInput): CollectionVariable[] {
+  const taken = new Set([...RESERVED, ...impersonationVars(input.items)]);
+  const out: CollectionVariable[] = [];
+  for (const v of input.variables ?? []) {
+    if (taken.has(v.name)) continue;
+    taken.add(v.name);
+    out.push({
+      name: v.name,
+      value: v.secret ? '' : v.value,
+      ...(v.secret ? { secret: true } : {}),
+    });
+  }
+  return out;
+}
+
+// Not one already written as `{{ _.name }}` (impersonation headers).
+const VARIABLE_REF = /\{\{\s*(?!_\.)([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}/g;
+
+/** Insomnia writes a reference as `{{ _.name }}`. */
+const insomniaRefs = (text: string): string => text.replace(VARIABLE_REF, '{{ _.$1 }}');
 
 /** Path placeholder for a step whose URL comes from a previous response (chunked upload). */
 export const UPLOAD_URL_VAR = '{{uploadUrl}}';
@@ -135,8 +173,8 @@ function bodyText(body: CollectionRequest['body']): string | undefined {
   return typeof body === 'string' ? body : JSON.stringify(body, null, 2);
 }
 
-function isJsonBody(body: CollectionRequest['body']): boolean {
-  return body != null && typeof body === 'object';
+function isJsonBody(r: CollectionRequest): boolean {
+  return r.body != null && (typeof r.body === 'object' || r.json === true);
 }
 
 function flatSteps(items: CollectionItem[]): CollectionRequest[] {
@@ -191,7 +229,7 @@ function postmanRequest(r: CollectionRequest) {
             body: {
               mode: 'raw',
               raw: text,
-              ...(isJsonBody(r.body) ? { options: { raw: { language: 'json' } } } : {}),
+              ...(isJsonBody(r) ? { options: { raw: { language: 'json' } } } : {}),
             },
           }
         : {}),
@@ -218,6 +256,7 @@ function toPostman(input: CollectionInput) {
       { key: 'accessToken', value: '', type: 'string' },
       ...(usesUploadUrl(input.items) ? [{ key: 'uploadUrl', value: '', type: 'string' }] : []),
       ...impersonationVars(input.items).map((key) => ({ key, value: '', type: 'string' })),
+      ...userVariables(input).map((v) => ({ key: v.name, value: v.value, type: 'string' })),
     ],
     item: input.items.map((it) =>
       it.kind === 'folder'
@@ -247,6 +286,7 @@ function toInsomnia(input: CollectionInput) {
         accessToken: '',
         ...(usesUploadUrl(input.items) ? { uploadUrl: '' } : {}),
         ...Object.fromEntries(impersonationVars(input.items).map((v) => [v, ''])),
+        ...Object.fromEntries(userVariables(input).map((v) => [v.name, v.value])),
       },
     },
   ];
@@ -260,11 +300,18 @@ function toInsomnia(input: CollectionInput) {
       name: r.name,
       description: r.description ?? '',
       method: r.method,
-      url: r.path === UPLOAD_URL_VAR ? '{{ _.uploadUrl }}' : `{{ _.baseUrl }}${r.path}`,
-      headers: exportedHeaders(r, (v) => `{{ _.${v} }}`).map(([name, value]) => ({ name, value })),
+      url:
+        r.path === UPLOAD_URL_VAR ? '{{ _.uploadUrl }}' : `{{ _.baseUrl }}${insomniaRefs(r.path)}`,
+      headers: exportedHeaders(r, (v) => `{{ _.${v} }}`).map(([name, value]) => ({
+        name,
+        value: insomniaRefs(value),
+      })),
       body:
         text != null
-          ? { mimeType: isJsonBody(r.body) ? 'application/json' : 'text/plain', text }
+          ? {
+              mimeType: isJsonBody(r) ? 'application/json' : 'text/plain',
+              text: insomniaRefs(text),
+            }
           : {},
       authentication: { type: 'bearer', token: '{{ _.accessToken }}' },
       metaSortKey: sort++,
@@ -318,7 +365,7 @@ function brunoRequest(r: CollectionRequest, seq: number) {
       body:
         text == null
           ? { mode: 'none' }
-          : isJsonBody(r.body)
+          : isJsonBody(r)
             ? { mode: 'json', json: text }
             : { mode: 'text', text },
       auth: { mode: 'inherit' },
@@ -359,6 +406,13 @@ function toBruno(input: CollectionInput) {
             value: '',
             enabled: true,
             secret: false,
+            type: 'text',
+          })),
+          ...userVariables(input).map((v) => ({
+            name: v.name,
+            value: v.value,
+            enabled: true,
+            secret: !!v.secret,
             type: 'text',
           })),
         ],

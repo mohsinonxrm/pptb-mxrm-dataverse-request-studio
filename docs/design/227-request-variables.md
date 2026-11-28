@@ -106,6 +106,8 @@ state ──resolve(vars)──▶ resolved state ──buildX()──▶ URL ba
 
 Each format's variables section gets one entry per variable used: the value for non-secret environment and request variables, empty for secrets. The DRS JSON export keeps the state as saved (placeholders) and adds the request variables.
 
+**As built (PR 2):** `tokenizeDeep` / `untokenize` in `engine/variables.ts`. Tokens are `zzdrsvar<n>x` (text, and inside a JSON string) and `"zzdrsvar<n>q"` (outside a JSON string, so the body still parses); `savedToCollectionItem` puts the placeholders back and returns the names, and a JSON body with a placeholder goes out as text (`json: true`). The dialog defines the names used with this environment's values; `baseUrl`, `accessToken`, `uploadUrl` and the impersonation variables keep their own definitions. Limits: a filter value on a number or GUID column is quoted in the export (the builder can't tell what the variable will hold), and the other client substitutes the raw value, so OData escaping (`''`) isn't applied to it.
+
 ## 6. Capture from a response (PR 4)
 
 - **"Save as variable"** on the result card's record id. That's `resolvedId`, which comes from the record id, the `OData-EntityId` header or the body's primary key (`views/results/WriteResultCard.tsx:167-171`). It's the issue's "created record id".

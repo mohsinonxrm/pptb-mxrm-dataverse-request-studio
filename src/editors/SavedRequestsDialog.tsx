@@ -85,6 +85,7 @@ import {
 import { useSavedRequests } from '../state/useSavedRequests';
 import { findRequestType } from '../registry/requestTypes';
 import { useConfirm } from '../shell/dialogs';
+import { useVariables } from '../host/requestVariables';
 
 const useStyles = makeStyles({
   libraryList: {
@@ -728,6 +729,7 @@ function SavedLibraryTransfer({
 }) {
   const s = useStyles();
   const { saved, importEntries, health, startNewLibrary } = useSavedRequests();
+  const { map: envVariables } = useVariables();
   const [status, setStatus] = useState<TransferStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmingReset, setConfirmingReset] = useState(false);
@@ -824,7 +826,14 @@ function SavedLibraryTransfer({
         fmt,
         `drs-${scope}${allModes ? '' : `-${modeIdShort(modeId)}`}`,
       );
-      const text = buildCollection(fmt, { name, baseUrl: currentBaseUrl(), items });
+      // The {{name}} variables the requests use (#227), with this
+      // environment's values; a secret's value stays empty.
+      const used = [...new Set(converted.flatMap((c) => (c.ok ? c.variables : [])))];
+      const variables = used.map((n) => {
+        const v = envVariables.get(n);
+        return { name: n, value: v?.value ?? '', ...(v?.secret ? { secret: true } : {}) };
+      });
+      const text = buildCollection(fmt, { name, baseUrl: currentBaseUrl(), items, variables });
       const path = await saveFileSafe(fileName, text, JSON_FILTER);
       if (path || !isEmbedded()) {
         const n = countRequests(items);
@@ -838,6 +847,14 @@ function SavedLibraryTransfer({
               ? `, and ${impersonationVars(items).join(' / ')} to the user to impersonate,`
               : '') +
             ' before sending.' +
+            (variables.some((v) => v.secret)
+              ? ` Variables are defined with this environment's values; fill in the secrets (${variables
+                  .filter((v) => v.secret)
+                  .map((v) => v.name)
+                  .join(', ')}).`
+              : variables.length
+                ? " Variables are defined with this environment's values."
+                : '') +
             (skipped.length ? ` Skipped: ${skipped.join('; ')}.` : ''),
         });
       }
