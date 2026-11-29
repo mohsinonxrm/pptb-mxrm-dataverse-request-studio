@@ -42,7 +42,7 @@ import { ActionParamForm } from '../editors/ActionParamForm';
 import { FunctionUrlPreview } from '../editors/FunctionUrlPreview';
 import { ResponsePropertiesCard } from '../editors/ResponsePropertiesCard';
 import { TargetEditor } from '../editors/TargetEditor';
-import { HeadersEditor, defaultReadHeaders, headerItemsToObject } from '../editors/HeadersEditor';
+import { HeadersEditor, headerItemsToObject } from '../editors/HeadersEditor';
 import { CodeView } from '../views/CodeView';
 import { ResultsView } from '../views/ResultsView';
 import { type CsdlAction } from '../metadata/actionsCsdl';
@@ -72,18 +72,13 @@ import { disabledReasonFromAdvisories, firstBlocker } from '../primitives/adviso
 import { invalidFunctionParamReason } from '../engine/executeBuilders';
 import { addRun, useRecentRuns } from '../state/runHistory';
 import { useResolvedState } from '../host/requestVariables';
+import { initialExecuteFunctionState } from '../state/initialModeStates';
+import { useImportedRequest } from '../state/modeHandoff';
+import { importExecuteFunction } from '../engine/curlImport/applyImport';
 
 // Empty initial state — no pre-seeded function. User picks from the live
 // CSDL once it loads.
-const initialState = (): ExecuteFunctionState => ({
-  functionName: null,
-  boundRecordId: null,
-  paramValues: {},
-  useParamAliases: true,
-  headers: defaultReadHeaders(),
-  category: 'oob',
-  dirty: new Set(),
-});
+const initialState = initialExecuteFunctionState;
 
 type RootClauseId = 'pick' | 'target' | 'params' | 'options' | 'headers';
 
@@ -238,6 +233,17 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
     setLastSavedId(saved.id);
     setLastSavedHash(hashState(saved.state));
   };
+  // An imported request (cURL or a collection, #230 follow-up) opens here.
+  // Like a recent run, it isn't a saved entry, so the save baseline stays.
+  useImportedRequest('exec-function', (request) => {
+    if (request.modeId !== 'exec-function') return;
+    setState(importExecuteFunction(initialState(), request));
+    setResult(null);
+    setBoundRecordName('');
+    setTab('builder');
+    setActivePath('pick');
+  });
+
   const onLoadSaved = async (entry: SavedRequest) => {
     if (entry.modeId !== 'exec-function') return;
     const snap = entry.state as SerializedExecuteFunctionState;

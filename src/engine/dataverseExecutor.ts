@@ -1293,12 +1293,6 @@ export async function executeAssociate(
     [['Navigation property', navProperty]],
   );
   if (refused) return refused;
-  const reqs = buildAssociateRequests(s);
-  // Impersonation and bypass headers (#109).
-  const relate = allowedHeaders('relate', composed);
-  if (reqs.length === 0)
-    return mapError({ statusCode: 400, message: 'Pick at least one target.' }, 0);
-
   // Resolve cardinality so we pick the right PPTB host method:
   //   • Single-valued (N:1) → PATCH @odata.bind via dvHost.update
   //                           PPTB doesn't expose PUT $ref and the docs-
@@ -1306,6 +1300,16 @@ export async function executeAssociate(
   //   • Collection-valued    → POST $ref per target via dvHost.associate
   const tbl = metadata.peekTable(s.table) ?? (await metadata.getTable(s.table));
   const nav = tbl?.navigationProperties.find((n) => n.name === navProperty);
+  // The requests name the target's entity set: a saved or imported request
+  // (#230 follow-up) can run before anything loaded that table.
+  if (nav && !metadata.peekTable(nav.targetEntity))
+    await metadata.getTable(nav.targetEntity).catch(() => undefined);
+  const reqs = buildAssociateRequests(s);
+  // Impersonation and bypass headers (#109).
+  const relate = allowedHeaders('relate', composed);
+  if (reqs.length === 0)
+    return mapError({ statusCode: 400, message: 'Pick at least one target.' }, 0);
+
   const singleValued = nav?.cardinality === 'ManyToOne';
   const relatedEntity = nav?.targetEntity ?? '';
 

@@ -19,7 +19,10 @@ import {
   type ImportModeId,
 } from '../curlImport/curlImport';
 import {
+  importAssociate,
   importBatch,
+  importDisassociate,
+  importExecuteFunction,
   importCreate,
   importDelete,
   importExecuteAction,
@@ -30,7 +33,10 @@ import {
 } from '../curlImport/applyImport';
 import { initialBatchState, serializeBatch } from '../batch/batchModel';
 import {
+  initialAssociateState,
   initialCreateState,
+  initialDisassociateState,
+  initialExecuteFunctionState,
   initialDeleteState,
   initialExecuteActionState,
   initialRetrieveMultipleState,
@@ -40,6 +46,9 @@ import {
 } from '../../state/initialModeStates';
 import {
   importedEntryProblem,
+  serializeAssociate,
+  serializeDisassociate,
+  serializeExecuteFunction,
   serializeCreate,
   serializeDelete,
   serializeExecuteAction,
@@ -175,6 +184,23 @@ export function savedStateFor(request: ImportedRequest): {
       return {
         modeId: 'batch',
         state: serializeBatch(importBatch(initialBatchState(), request)),
+      };
+    case 'exec-function':
+      return {
+        modeId: 'exec-function',
+        state: serializeExecuteFunction(
+          importExecuteFunction(initialExecuteFunctionState(), request),
+        ),
+      };
+    case 'associate':
+      return {
+        modeId: 'associate',
+        state: serializeAssociate(importAssociate(initialAssociateState(), request)),
+      };
+    case 'disassociate':
+      return {
+        modeId: 'disassociate',
+        state: serializeDisassociate(importDisassociate(initialDisassociateState(), request)),
       };
   }
 }

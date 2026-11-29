@@ -11,7 +11,7 @@ import {
   type LoadTable,
   type ParsedRequest,
 } from '../odataParser';
-import { parseRawBody } from '../fieldBody';
+import { decodeFieldBody, parseRawBody } from '../fieldBody';
 import { impersonationVar, isCredentialHeader } from '../sensitiveHeaders';
 import { decodeParamFromBody } from '../executeBuilders';
 import { emptyPrefer, type PreferSpec } from '../../editors/PreferEditor';
@@ -19,9 +19,11 @@ import {
   defaultBypassOptions,
   type BypassOptions,
   type ConcurrencyMode,
+  type CreateFieldValue,
   type DeleteScope,
 } from '../../state/writeState';
-import type { CsdlAction } from '../../metadata/actionsCsdl';
+import type { ActionParam, CsdlAction } from '../../metadata/actionsCsdl';
+import { isCollectionValuedNav } from '../../state/relateState';
 import type { ExpandSpec } from '../../editors/ExpandEditor';
 import { newGroup, newItem, type BatchGroup } from '../batch/batchModel';
 import { parseBatchRequest } from '../batch/multipart';
@@ -58,7 +60,13 @@ export type ImportedRequest =
       headers: ImportedHeader[];
     }
   | ({ modeId: 'create' } & WriteBits)
-  | ({ modeId: 'update'; recordId: string; concurrency: ConcurrencyMode } & WriteBits)
+  | ({
+      modeId: 'update';
+      recordId: string;
+      concurrency: ConcurrencyMode;
+      /** A single-column PUT: the column and its value (the body is `{ "value": … }`). */
+      put?: { column: string; value: CreateFieldValue };
+    } & WriteBits)
   | ({ modeId: 'upsert'; recordId: string; concurrency: ConcurrencyMode } & WriteBits)
   | {
       modeId: 'delete';
@@ -76,7 +84,34 @@ export type ImportedRequest =
       paramValues: Record<string, unknown>;
       headers: ImportedHeader[];
     }
-  | { modeId: 'batch'; groups: BatchGroup[]; continueOnError: boolean };
+  | { modeId: 'batch'; groups: BatchGroup[]; continueOnError: boolean }
+  | {
+      modeId: 'exec-function';
+      functionName: string;
+      boundRecordId: string | null;
+      paramValues: Record<string, unknown>;
+      /** The call used `@p1` aliases (else the values were inline). */
+      useParamAliases: boolean;
+      category: 'oob' | 'custom-api';
+      headers: ImportedHeader[];
+    }
+  | {
+      modeId: 'associate';
+      table: string;
+      sourceId: string;
+      navProperty: string;
+      targets: string[];
+      headers: ImportedHeader[];
+    }
+  | {
+      modeId: 'disassociate';
+      table: string;
+      sourceId: string;
+      navProperty: string;
+      /** The related row to remove; empty for a lookup (single-valued). */
+      targetIds: string[];
+      headers: ImportedHeader[];
+    };
 
 export type ImportModeId = ImportedRequest['modeId'];
 
@@ -250,6 +285,94 @@ function concurrencyOf(ifMatch: string | null, ifNoneMatch: string | null): Conc
 }
 
 const cleanGuid = (s: string) => s.replace(/^\{|\}$/g, '').toLowerCase();
+
+/** The row an `@odata.id` or `$id` names: `…/<set>(<id>)`, relative or absolute. */
+function rowRef(s: string): { set: string; id: string } | null {
+  const m = /(?:^|\/)([A-Za-z_][A-Za-z0-9_]*)\((\{?[0-9a-fA-F-]{36}\}?)\)\/?$/.exec(s.trim());
+  return m && GUID_RE.test(m[2]) ? { set: m[1], id: cleanGuid(m[2]) } : null;
+}
+
+/** Split a function's `a=1,b='x,y',c=[1,2]` on the commas between parameters. */
+function splitArgs(text: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let quoted = false;
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      cur += c;
+      if (c === "'") {
+        if (text[i + 1] === "'") cur += text[++i];
+        else quoted = false;
+      }
+      continue;
+    }
+    if (c === "'") quoted = true;
+    else if (c === '[' || c === '{' || c === '(') depth++;
+    else if (c === ']' || c === '}' || c === ')') depth--;
+    if (c === ',' && depth === 0) {
+      out.push(cur.trim());
+      cur = '';
+    } else cur += c;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
+/**
+ * A function parameter's URL literal as the JSON value a request body would
+ * carry for it, so `decodeParamFromBody` reads both: `'text'` (with `''`),
+ * numbers, `true`, `null`, an enum `Ns.Type'Member'`, a row reference
+ * `{'@odata.id':'<set>(<id>)'}`, a JSON list, or an unquoted GUID or date.
+ */
+function urlLiteral(raw: string, param: ActionParam): { value: unknown } | { error: string } {
+  const t = raw.trim();
+  if (t === 'null') return { value: null };
+  if (t === 'true' || t === 'false') return { value: t === 'true' };
+  const quoted = /^'((?:[^']|'')*)'$/s.exec(t);
+  if (quoted) {
+    const text = quoted[1].replace(/''/g, "'");
+    if (param.type === 'OptionSetValue' && /^-?\d+$/.test(text)) return { value: Number(text) };
+    return { value: text };
+  }
+  const enumValue = /^[A-Za-z_][A-Za-z0-9_.]*'((?:[^']|'')*)'$/s.exec(t);
+  if (enumValue) {
+    if (param.type !== 'OptionSetValue')
+      return { error: `${param.name}: ${t} is a choice value, not a ${param.type}.` };
+    let n = 0;
+    for (const member of enumValue[1]
+      .split(',')
+      .map((m) => m.trim())
+      .filter(Boolean)) {
+      const known = /^-?\d+$/.test(member)
+        ? Number(member)
+        : param.optionSet?.find((o) => o.label === member)?.value;
+      if (known === undefined)
+        return { error: `${param.name}: "${member}" isn't one of its values.` };
+      n |= known;
+    }
+    return { value: n };
+  }
+  if (t.startsWith('{')) {
+    const id = /['"]@odata\.id['"]\s*:\s*['"]([^'"]*)['"]/.exec(t);
+    if (id) return { value: { '@odata.id': id[1] } };
+  }
+  if (t.startsWith('{') || t.startsWith('[')) {
+    try {
+      return { value: JSON.parse(t) };
+    } catch {
+      return { error: `${param.name}: ${t} can't be read.` };
+    }
+  }
+  if (
+    /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(t) &&
+    !['Edm.String', 'Edm.Guid', 'Edm.DateTimeOffset'].includes(param.type)
+  )
+    return { value: Number(t) };
+  // An unquoted GUID or date.
+  return { value: t };
+}
 
 function safeDecode(s: string): string {
   try {
@@ -504,6 +627,18 @@ export async function importCommand(
     return done({ modeId: 'batch', groups, continueOnError: pref.continueOnError });
   }
 
+  // ── An unbound function: GET <Function>(<parameters>)[?@p1=…] ──
+  if (method === 'GET') {
+    const fm = /^([A-Za-z_][A-Za-z0-9_.]*)(?:\((.*)\))?$/s.exec(safeDecode(path));
+    if (fm && (fm[1].includes('.') || !ctx.resolveEntitySet(fm[1]))) {
+      const opName = fm[1].startsWith(NS) ? fm[1].slice(NS.length) : fm[1];
+      const fn = IDENT_RE.test(opName)
+        ? await ctx.findAction?.(opName).catch(() => undefined)
+        : undefined;
+      if (fn?.kind === 'Function') return functionCall(fn, fm[2], null, null);
+    }
+  }
+
   // ── Path: <name>[(<key>)][/<tail>] ──
   const seg = /^([A-Za-z_][A-Za-z0-9_.]*)(?:\(([^)]*)\))?(?:\/(.*))?$/.exec(safeDecode(path));
   if (!seg) return fail(`"${path}" isn't an entity set, row or operation.`);
@@ -517,8 +652,7 @@ export async function importCommand(
       return fail(`No table with the entity set name "${name}" in this environment.`);
     if (method === 'GET') {
       const fn = await ctx.findAction?.(opName).catch(() => undefined);
-      if (fn?.kind === 'Function')
-        return unsupported('functions', `Open Execute Function and pick ${opName}.`);
+      if (fn?.kind === 'Function') return functionCall(fn, key, null, null);
       return fail(`No table or function named "${name}" in this environment.`);
     }
     if (method !== 'POST')
@@ -540,17 +674,24 @@ export async function importCommand(
   }
 
   if (tail.startsWith(NS)) {
+    if (method === 'GET') {
+      const fm = /^([A-Za-z_][A-Za-z0-9_]*)(?:\((.*)\))?$/s.exec(tail.slice(NS.length));
+      if (!fm) return fail(`"${tail}" isn't a function call.`);
+      const fn = await ctx.findAction?.(fm[1]).catch(() => undefined);
+      if (!fn || fn.kind !== 'Function')
+        return fail(`No function named ${fm[1]} in this environment.`);
+      return functionCall(fn, fm[2], logical, recordId);
+    }
     const opName = tail.slice(NS.length);
     if (!IDENT_RE.test(opName)) return fail(`"${tail}" isn't an operation name.`);
-    if (method === 'GET')
-      return unsupported('bound functions', `Open Execute Function and pick ${opName}.`);
     if (method !== 'POST') return fail(`Call ${opName} with POST.`);
     return action(opName, logical, recordId);
   }
 
   if (tail && !/^\$count$/i.test(tail)) {
-    if (/\/\$ref$/i.test(tail) || /^\$ref$/i.test(tail))
-      return unsupported('associations', 'Use Associate or Disassociate.');
+    if (/\/\$ref$/i.test(tail)) return relate();
+    if (/^\$ref$/i.test(tail))
+      return fail(`$ref goes after a navigation property: /${name}(<id>)/<navigation>/$ref.`);
     if (!IDENT_RE.test(tail)) return fail(`"${tail}" isn't a column or navigation property.`);
     if (method === 'DELETE' && recordId) {
       const tbl = await ctx.loadTable?.(logical);
@@ -559,11 +700,10 @@ export async function importCommand(
       noBody();
       return deleteRow({ kind: 'single-property', column: tail });
     }
-    if (method === 'PUT')
-      return unsupported('single-column updates (PUT)', 'Open Update and pick the column.');
+    if (method === 'PUT') return putColumn(tail);
     return unsupported(
       `${method} /${name}(…)/${tail}`,
-      'Import opens table rows and queries, actions and $batch.',
+      'Import opens table rows and queries, single columns, relationships ($ref), actions, functions and $batch.',
     );
   }
 
@@ -690,6 +830,201 @@ export async function importCommand(
       concurrency: etag ? { kind: 'etag', etag } : { kind: 'none' },
       bypass,
       headers: rest,
+    });
+  }
+
+  async function functionCall(
+    fn: CsdlAction,
+    args: string | undefined,
+    boundTable: string | null,
+    boundId: string | null,
+  ): Promise<CurlImportResult> {
+    const b = fn.binding;
+    if (boundTable) {
+      if (b.kind === 'unbound' || b.entityType !== boundTable)
+        return fail(`${fn.name} isn't bound to ${boundTable}.`);
+      if (b.kind === 'entity' && !boundId)
+        return fail(`${fn.name} is bound to one row: /${name}(<id>)/${NS}${fn.name}(…).`);
+      if (b.kind === 'collection' && boundId)
+        return fail(`${fn.name} is bound to the table, not a row.`);
+    } else if (b.kind !== 'unbound') {
+      return fail(
+        `${fn.name} is bound to ${b.entityType}; call it on /<${b.entityType} set>…/${NS}${fn.name}(…).`,
+      );
+    }
+    noBody();
+    prefNotes('none');
+    noPreconditions("functions don't use one");
+    for (const t of new Set(fn.parameters.map((p) => p.entityType).filter(Boolean)))
+      await ctx.loadTable?.(t!).catch(() => undefined);
+    // `name=@p1` takes its value from the query string; `name=<literal>` is inline.
+    const aliases = queryParams(query);
+    const used = new Set<string>();
+    const paramValues: Record<string, unknown> = {};
+    let aliased = false;
+    for (const part of splitArgs(args ?? '')) {
+      const eq = part.indexOf('=');
+      if (eq < 1) {
+        errors.push(`"${part}" isn't a parameter (name=value).`);
+        continue;
+      }
+      const pname = part.slice(0, eq).trim();
+      let raw = part.slice(eq + 1).trim();
+      const param = fn.parameters.find((p) => p.name === pname);
+      if (!param) {
+        errors.push(`${fn.name} has no parameter named "${pname}".`);
+        continue;
+      }
+      if (raw.startsWith('@')) {
+        aliased = true;
+        if (!aliases.has(raw)) {
+          errors.push(`${pname} is ${raw}, which the query string doesn't give.`);
+          continue;
+        }
+        used.add(raw);
+        raw = aliases.get(raw)!;
+      }
+      const lit = urlLiteral(raw, param);
+      if ('error' in lit) {
+        errors.push(lit.error);
+        continue;
+      }
+      const r = decodeParamFromBody(param, lit.value, ctx.resolveEntitySet);
+      if ('error' in r) errors.push(r.error);
+      else paramValues[pname] = r.value;
+    }
+    const leftover = [...aliases.keys()].filter((k) => !used.has(k));
+    if (leftover.length)
+      warnings.push(`Left out ${leftover.join(', ')} from the URL: ${fn.name} doesn't use it.`);
+    if (errors.length) return { ...summary, notes, warnings, errors };
+    return done({
+      modeId: 'exec-function',
+      functionName: fn.name,
+      boundRecordId: boundId,
+      paramValues,
+      useParamAliases: aliased || Object.keys(paramValues).length === 0,
+      category: fn.source === 'custom-api' ? 'custom-api' : 'oob',
+      headers: kept,
+    });
+  }
+
+  // <set>(<id>)/<nav>/$ref and <set>(<id>)/<nav>(<rid>)/$ref (#230 follow-up).
+  async function relate(): Promise<CurlImportResult> {
+    const m = /^([A-Za-z_][A-Za-z0-9_]*)(?:\(([^)]*)\))?\/\$ref$/i.exec(tail);
+    if (!m) return fail(`"${tail}" isn't a navigation property's $ref.`);
+    const [, navName, navKey] = m;
+    if (!recordId) return fail(`$ref needs the source row: /${name}(<id>)/${navName}/$ref.`);
+    const tbl = await ctx.loadTable?.(logical!).catch(() => undefined);
+    if (!tbl) return fail(`${logical}'s relationships couldn't be read.`);
+    const nav =
+      tbl.navigationProperties.find((n) => n.name === navName) ??
+      tbl.navigationProperties.find((n) => n.name.toLowerCase() === navName.toLowerCase());
+    if (!nav) return fail(`${logical} has no navigation property named "${navName}".`);
+    const many = isCollectionValuedNav(nav);
+    prefNotes('none');
+    noPreconditions("Associate and Disassociate don't use one");
+
+    if (method === 'DELETE') {
+      noBody();
+      const params = queryParams(query);
+      let targetId: string | null = null;
+      if (navKey !== undefined) {
+        if (!GUID_RE.test(navKey.trim())) return fail(`"${navKey}" isn't a row id (a GUID).`);
+        targetId = cleanGuid(navKey.trim());
+      } else if (params.has('$id')) {
+        const ref = rowRef(params.get('$id')!);
+        if (!ref) return fail(`$id "${params.get('$id')}" isn't a row (…/<set>(<id>)).`);
+        if (ctx.resolveEntitySet(ref.set) !== nav.targetEntity)
+          return fail(`$id is a ${ref.set} row; ${nav.name} relates ${nav.targetEntity} rows.`);
+        targetId = ref.id;
+        params.delete('$id');
+      }
+      if (params.size) warnings.push(`Left out ${[...params.keys()].join(', ')} from the URL.`);
+      if (many && !targetId)
+        return fail(
+          `${nav.name} relates many rows: name the one to remove, /${nav.name}(<id>)/$ref.`,
+        );
+      if (!many && targetId)
+        return fail(`${nav.name} is a lookup: clear it with /${nav.name}/$ref, without an id.`);
+      return done({
+        modeId: 'disassociate',
+        table: logical!,
+        sourceId: recordId,
+        navProperty: nav.name,
+        targetIds: targetId ? [targetId] : [],
+        headers: kept,
+      });
+    }
+
+    if (method !== 'POST' && method !== 'PUT')
+      return fail(`${method} doesn't change a $ref: POST or PUT adds one, DELETE removes it.`);
+    if (navKey !== undefined)
+      return fail(`Add a row with /${nav.name}/$ref and the row in the body.`);
+    if (many && method === 'PUT')
+      return fail(`${nav.name} relates many rows: add one with POST, not PUT.`);
+    if (!many && method === 'POST')
+      return fail(`${nav.name} is a lookup: set it with PUT, not POST.`);
+    if (query) warnings.push("Left out the query string: Associate doesn't send one.");
+    const raw = jsonBody(true);
+    if (raw === null) return { ...summary, notes, warnings, errors };
+    const body = JSON.parse(raw) as Record<string, unknown>;
+    const ref = typeof body['@odata.id'] === 'string' ? rowRef(body['@odata.id']) : null;
+    if (!ref) return fail('The body needs the row to add: {"@odata.id": "<set>(<id>)"}.');
+    const extra = Object.keys(body).filter((k) => k !== '@odata.id');
+    if (extra.length) warnings.push(`Left out ${extra.join(', ')} from the body.`);
+    if (ctx.resolveEntitySet(ref.set) !== nav.targetEntity)
+      return fail(`The body names a ${ref.set} row; ${nav.name} relates ${nav.targetEntity} rows.`);
+    return done({
+      modeId: 'associate',
+      table: logical!,
+      sourceId: recordId,
+      navProperty: nav.name,
+      targets: [ref.id],
+      headers: kept,
+    });
+  }
+
+  // PUT <set>(<id>)/<column> with { "value": … } (#230 follow-up).
+  async function putColumn(column: string): Promise<CurlImportResult> {
+    if (!recordId) return fail(`PUT needs a row: /${name}(<id>)/${column}.`);
+    const tbl = await ctx.loadTable?.(logical!).catch(() => undefined);
+    if (!tbl) return fail(`${logical}'s columns couldn't be read.`);
+    if (!tbl.columns.some((c) => c.logicalName === column))
+      return fail(`${logical} has no column named "${column}".`);
+    prefNotes('none');
+    if (query) warnings.push("Left out the query string: a single-column PUT doesn't send one.");
+    const raw = jsonBody(true);
+    if (raw === null) return { ...summary, notes, warnings, errors };
+    const body = JSON.parse(raw) as Record<string, unknown>;
+    if (!('value' in body)) return fail('A single-column PUT sends {"value": …}.');
+    const extra = Object.keys(body).filter((k) => k !== 'value');
+    if (extra.length) warnings.push(`Left out ${extra.join(', ')} from the body.`);
+    if (body.value === null)
+      return fail(`Clearing ${column} isn't a PUT: send DELETE /${name}(<id>)/${column}.`);
+    const decoded = decodeFieldBody(tbl, { [column]: body.value });
+    if (!(column in decoded.values))
+      return fail(
+        decoded.unmapped[0]?.reason
+          ? `${column}: ${decoded.unmapped[0].reason}`
+          : `${column} can't take ${JSON.stringify(body.value)}.`,
+      );
+    let concurrency = concurrencyOf(ifMatch, ifNoneMatch);
+    if (concurrency.kind === 'create-only') {
+      warnings.push('Left out If-None-Match: * — a single-column PUT changes a row that exists.');
+      concurrency = { kind: 'none' };
+    }
+    bypassNote();
+    return done({
+      modeId: 'update',
+      table: logical!,
+      recordId,
+      rawBody: '{}',
+      prefer: { ...pref.spec, maxpagesize: null, returnRepresentation: false },
+      returnSelect: [],
+      concurrency,
+      bypass,
+      headers: rest,
+      put: { column, value: decoded.values[column] },
     });
   }
 

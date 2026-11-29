@@ -6,7 +6,8 @@ import type { HeaderItem } from '../../editors/HeadersEditor';
 import { emptyApply } from '../../editors/ApplyEditor';
 import type { RetrieveMultipleState, RetrieveSingleState } from '../../state/readState';
 import type { CreateState, DeleteState, UpdateState, UpsertState } from '../../state/writeState';
-import type { ExecuteActionState } from '../../state/executeState';
+import type { ExecuteActionState, ExecuteFunctionState } from '../../state/executeState';
+import type { AssociateState, DisassociateState } from '../../state/relateState';
 import type { BatchState } from '../batch/batchModel';
 import type { ImportedHeader, ImportedRequest } from './curlImport';
 
@@ -102,11 +103,12 @@ export function importUpdate(base: UpdateState, r: Imported<'update'>): UpdateSt
     ...base,
     table: r.table,
     recordId: r.recordId,
-    method: 'PATCH',
-    putColumn: null,
-    fieldValues: {},
+    // A single-column PUT opens on that column with its value (#230 follow-up).
+    method: r.put ? 'PUT' : 'PATCH',
+    putColumn: r.put?.column ?? null,
+    fieldValues: r.put ? { [r.put.column]: r.put.value } : {},
     nullFields: [],
-    rawBody: r.rawBody,
+    rawBody: r.put ? null : r.rawBody,
     prefer: r.prefer,
     returnSelect: r.returnSelect,
     concurrency: r.concurrency,
@@ -169,5 +171,50 @@ export function importBatch(base: BatchState, r: Imported<'batch'>): BatchState 
     groups: r.groups,
     continueOnError: r.continueOnError,
     dirty: new Set(['overview']),
+  };
+}
+
+export function importExecuteFunction(
+  base: ExecuteFunctionState,
+  r: Imported<'exec-function'>,
+): ExecuteFunctionState {
+  return {
+    ...base,
+    functionName: r.functionName,
+    boundRecordId: r.boundRecordId,
+    paramValues: r.paramValues,
+    useParamAliases: r.useParamAliases,
+    category: r.category,
+    headers: mergeHeaders(base.headers, r.headers),
+    dirty: new Set(['pick']),
+  };
+}
+
+export function importAssociate(base: AssociateState, r: Imported<'associate'>): AssociateState {
+  return {
+    ...base,
+    table: r.table,
+    sourceId: r.sourceId,
+    navProperty: r.navProperty,
+    targets: r.targets,
+    targetNames: {},
+    headers: mergeHeaders(base.headers, r.headers),
+    dirty: new Set(['source']),
+  };
+}
+
+export function importDisassociate(
+  base: DisassociateState,
+  r: Imported<'disassociate'>,
+): DisassociateState {
+  return {
+    ...base,
+    table: r.table,
+    sourceId: r.sourceId,
+    navProperty: r.navProperty,
+    targetIds: r.targetIds,
+    targetNames: {},
+    headers: mergeHeaders(base.headers, r.headers),
+    dirty: new Set(['source']),
   };
 }
