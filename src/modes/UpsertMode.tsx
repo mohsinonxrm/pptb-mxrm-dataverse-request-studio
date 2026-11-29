@@ -41,8 +41,8 @@ import { TargetEditor } from '../editors/TargetEditor';
 import { SelectEditor } from '../editors/SelectEditor';
 import { FieldSetEditor } from '../editors/FieldSetEditor';
 import { AlternateKeyEditor } from '../editors/AlternateKeyEditor';
-import { PreferEditor, emptyPrefer, preferToHeaderString } from '../editors/PreferEditor';
-import { HeadersEditor, defaultWriteHeaders, headerItemsToObject } from '../editors/HeadersEditor';
+import { PreferEditor, preferToHeaderString } from '../editors/PreferEditor';
+import { HeadersEditor, headerItemsToObject } from '../editors/HeadersEditor';
 import { BypassEditor, summarize as summarizeBypass } from '../editors/BypassEditor';
 import { detectBypassAdvisories } from '../engine/bypassAdvisories';
 import { disabledReasonFromAdvisories, type Advisory } from '../primitives/advisories';
@@ -59,7 +59,7 @@ import {
   buildUpsertBody,
 } from '../engine/urlBuilder';
 import { runtime, type ExecResult } from '../engine/runtime';
-import { defaultBypassOptions, type UpsertState, type CreateFieldValue } from '../state/writeState';
+import { type UpsertState, type CreateFieldValue } from '../state/writeState';
 import type { RecentRun } from '../state/readState';
 import type { ThemeMode } from '../theme/theme';
 import { useLiveTable } from '../host/useLiveMetadata';
@@ -82,25 +82,12 @@ import { useImportedRequest } from '../state/modeHandoff';
 import { useResolvedState } from '../host/requestVariables';
 import { importUpsert } from '../engine/curlImport/applyImport';
 import { composeHeaderItems } from '../engine/requestHeaders';
+import { initialUpsertState } from '../state/initialModeStates';
 
 // Empty initial state — user picks the table first, which then re-seeds
 // the key shape (GUID by default; switches to first alternate key once
 // the entity is known to have any). No mock fieldValues or returnSelect.
-const initialState = (): UpsertState => ({
-  table: '',
-  key: { kind: 'guid', recordId: null },
-  fieldValues: {},
-  nullFields: [],
-  rawBody: null,
-  prefer: { ...emptyPrefer(), formattedValues: true, returnRepresentation: true },
-  headers: defaultWriteHeaders(),
-  returnSelect: [],
-  // 'none' = full upsert (create or update — server decides based on
-  // whether the row already exists at the addressed key).
-  concurrency: { kind: 'none' },
-  bypass: defaultBypassOptions(),
-  dirty: new Set(),
-});
+const initialState = initialUpsertState;
 
 // GUID validator — matches the Update / Delete approach.
 const isValidGuid = isRecordGuid;

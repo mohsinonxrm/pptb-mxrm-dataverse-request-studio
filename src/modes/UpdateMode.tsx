@@ -56,8 +56,8 @@ import { PaneHead } from '../editors/PaneHead';
 import { TargetEditor } from '../editors/TargetEditor';
 import { SelectEditor } from '../editors/SelectEditor';
 import { FieldSetEditor } from '../editors/FieldSetEditor';
-import { PreferEditor, emptyPrefer, preferToHeaderString } from '../editors/PreferEditor';
-import { HeadersEditor, defaultWriteHeaders, headerItemsToObject } from '../editors/HeadersEditor';
+import { PreferEditor, preferToHeaderString } from '../editors/PreferEditor';
+import { HeadersEditor, headerItemsToObject } from '../editors/HeadersEditor';
 import { BypassEditor, summarize as summarizeBypass } from '../editors/BypassEditor';
 import { detectBypassAdvisories } from '../engine/bypassAdvisories';
 import { disabledReasonFromAdvisories, type Advisory } from '../primitives/advisories';
@@ -70,12 +70,7 @@ import { findTable, findColumn } from '../metadata/metadata';
 import { findRequestType } from '../registry/requestTypes';
 import { buildUpdate, buildUpdateBody } from '../engine/urlBuilder';
 import { runtime, type ExecResult } from '../engine/runtime';
-import {
-  defaultBypassOptions,
-  type UpdateState,
-  type CreateFieldValue,
-  type UpdateMethod,
-} from '../state/writeState';
+import { type UpdateState, type CreateFieldValue, type UpdateMethod } from '../state/writeState';
 import type { RecentRun } from '../state/readState';
 import type { ThemeMode } from '../theme/theme';
 import { useLiveTable } from '../host/useLiveMetadata';
@@ -100,25 +95,12 @@ import { useImportedRequest } from '../state/modeHandoff';
 import { useResolvedState } from '../host/requestVariables';
 import { importUpdate } from '../engine/curlImport/applyImport';
 import { composeHeaderItems } from '../engine/requestHeaders';
+import { initialUpdateState } from '../state/initialModeStates';
 
 // ──────────────────────────────────────────────────────────────
 // Initial state
 // ──────────────────────────────────────────────────────────────
-const initialState = (): UpdateState => ({
-  table: '',
-  recordId: null,
-  method: 'PATCH',
-  putColumn: null,
-  fieldValues: {},
-  nullFields: [],
-  rawBody: null,
-  prefer: { ...emptyPrefer(), formattedValues: true, returnRepresentation: false },
-  headers: defaultWriteHeaders(),
-  returnSelect: [],
-  concurrency: { kind: 'update-only' }, // If-Match: * default
-  bypass: defaultBypassOptions(),
-  dirty: new Set(),
-});
+const initialState = initialUpdateState;
 
 // GUID shape — match what RecordPicker accepts. Invalid GUIDs short-circuit
 // the live fetch (no point sending a malformed id over the wire) and

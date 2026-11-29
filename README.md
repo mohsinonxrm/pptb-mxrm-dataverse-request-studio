@@ -224,6 +224,13 @@ has C# / HTTP / Python / PPTB.
   dirty-state detection. Export / import as JSON, export as a Postman /
   Insomnia / Bruno collection, and copy or move requests from other
   connections. A library that can't be read is never overwritten.
+- **Import a Postman, Insomnia or Bruno collection** — the Saved library's
+  **Import** also takes a collection file. Each request is listed with the
+  mode it opens (the same ones as the cURL import) or why it can't be
+  imported, and the ones you pick are saved, not run. The file's
+  `{{baseUrl}}` becomes the connection you're on, other `{{name}}`
+  placeholders are kept, and the values the file gives them are saved with
+  each request.
 - **Recent runs** — click a run to restore it into its mode. Runs are kept
   across restarts, per environment (the last 200, without response bodies or
   credential / impersonation headers), and **Show all** searches them. Turn
@@ -474,6 +481,7 @@ src/
     openApiGenerator.ts      — OpenAPI 3 document for the current request
     collectionFormats.ts, savedToCollection.ts
                              — Postman / Insomnia / Bruno collection export
+    collectionImport/        — Postman / Insomnia / Bruno collection import
     bulkWrite*.ts, bulkDelete*.ts, batch/
                              — Bulk Write, Bulk Delete Job, $batch engine
     sensitiveHeaders.ts      — credential / impersonation header policy
@@ -586,11 +594,9 @@ Planned work is tracked in the repository's
 and [issues](https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues).
 Ideas under consideration include:
 
-- Request variables (`{{var}}`) and persistent request history
 - FetchXML and Dataverse Search API modes
 - A metadata browser mode
 - Comparing responses across runs or environments
-- Importing Postman / Insomnia collections
 
 ---
 

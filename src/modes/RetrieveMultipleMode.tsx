@@ -44,8 +44,8 @@ import { FilterEditor } from '../editors/filter/FilterEditor';
 import { OrderbyEditor } from '../editors/OrderbyEditor';
 import { TopEditor, CountEditor } from '../editors/TopCountEditors';
 import { ApplyEditor, emptyApply } from '../editors/ApplyEditor';
-import { PreferEditor, emptyPrefer, preferToHeaderString } from '../editors/PreferEditor';
-import { HeadersEditor, defaultReadHeaders, headerItemsToObject } from '../editors/HeadersEditor';
+import { PreferEditor, preferToHeaderString } from '../editors/PreferEditor';
+import { HeadersEditor, headerItemsToObject } from '../editors/HeadersEditor';
 import { ExpandRouter } from '../editors/expand/ExpandRouter';
 import {
   hasCollectionExpandWithNestedExpand,
@@ -53,7 +53,7 @@ import {
 } from '../editors/expand/expandTree';
 import { CodeView } from '../views/LazyCodeView';
 import { ResultsView } from '../views/ResultsView';
-import { countRules, newId } from '../editors/filter/filterTree';
+import { countRules } from '../editors/filter/filterTree';
 import { findTable } from '../metadata/metadata';
 import { findRequestType } from '../registry/requestTypes';
 import { buildRetrieveMultiple } from '../engine/urlBuilder';
@@ -100,38 +100,13 @@ import {
   changeTrackingAvailability,
   deltaLinkOf,
 } from '../engine/changeTracking';
+import { emptyFilter, initialRetrieveMultipleState } from '../state/initialModeStates';
 
 /** Sidebar nodes whose clauses Count only (#272) doesn't send. */
 const COUNT_ONLY_DROPPED = /^(select|orderby|top|expand|apply|prefer)(\/|$)/;
 
-// Empty initial state — the studio is a request *builder*; seeding it with
-// mock data confused users in PPTB ("why are there pre-filled rules against
-// a table I don't recognize?"). User picks the target table first; column-
-// driven clauses ($select / $filter / $orderby / $expand) come from live
-// metadata once a table is chosen.
-//
-// `top: 50` stays as a sensible default — it's a query-shape preference,
-// not metadata that would mislead anyone.
-const emptyFilter = () => ({
-  id: newId('root'),
-  type: 'group' as const,
-  combinator: 'and' as const,
-  rules: [],
-});
-
-const initialState = (): RetrieveMultipleState => ({
-  table: '',
-  select: [],
-  filter: emptyFilter(),
-  orderby: [],
-  top: 50,
-  countOn: false,
-  expand: [],
-  apply: emptyApply(),
-  prefer: emptyPrefer(),
-  headers: defaultReadHeaders(),
-  dirty: new Set(),
-});
+// A fresh request: no table, no rules (see state/initialModeStates).
+const initialState = initialRetrieveMultipleState;
 
 // Active sidebar paths — strings so the $expand tree can encode arbitrary depth
 // via slash-delimited segments like `expand/<id>/select` or

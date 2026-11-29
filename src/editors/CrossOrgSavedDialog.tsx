@@ -35,6 +35,7 @@ import { Dismiss20Regular, Globe20Regular } from '@fluentui/react-icons';
 import {
   MAX_SAVED,
   getOrgScope,
+  freeSavedName,
   importedEntryProblem,
   listOtherOrgLibraries,
   removeFromOrgLibrary,
@@ -170,7 +171,7 @@ export function CrossOrgSavedDialog({ open, onOpenChange }: CrossOrgSavedDialogP
       const owner = taken.get(e.name.toLowerCase());
       let name = e.name;
       if (owner && owner !== e.id) {
-        name = freeName(e.name, (n) => taken.has(n.toLowerCase()));
+        name = freeSavedName(e.name, (n) => taken.has(n.toLowerCase()));
         renamed++;
       }
       taken.set(name.toLowerCase(), e.id);
@@ -322,13 +323,4 @@ export function CrossOrgSavedDialog({ open, onOpenChange }: CrossOrgSavedDialogP
       </DialogSurface>
     </Dialog>
   );
-}
-
-/** First of `name (2)`, `name (3)`, … not yet taken. */
-function freeName(name: string, isTaken: (n: string) => boolean): string {
-  const base = name.replace(/\s*\(\d+\)$/, '');
-  for (let n = 2; ; n++) {
-    const candidate = `${base} (${n})`;
-    if (!isTaken(candidate)) return candidate;
-  }
 }

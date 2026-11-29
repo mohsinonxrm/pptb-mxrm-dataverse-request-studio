@@ -32,7 +32,7 @@ import { ActionParamForm } from '../editors/ActionParamForm';
 import { RequestBodyPreview } from '../editors/RequestBodyPreview';
 import { ResponsePropertiesCard } from '../editors/ResponsePropertiesCard';
 import { TargetEditor } from '../editors/TargetEditor';
-import { HeadersEditor, defaultWriteHeaders, headerItemsToObject } from '../editors/HeadersEditor';
+import { HeadersEditor, headerItemsToObject } from '../editors/HeadersEditor';
 import { CodeView } from '../views/CodeView';
 import { ResultsView } from '../views/ResultsView';
 import { type CsdlAction } from '../metadata/actionsCsdl';
@@ -63,8 +63,9 @@ import { addRun, useRecentRuns } from '../state/runHistory';
 import { useResolvedState } from '../host/requestVariables';
 import { useImportedRequest } from '../state/modeHandoff';
 import { importExecuteAction } from '../engine/curlImport/applyImport';
+import { initialExecuteActionState, type ActionCategory } from '../state/initialModeStates';
 
-export type ActionCategory = 'oob' | 'custom-api' | 'custom-action';
+export type { ActionCategory };
 
 interface ModeConfig {
   registryId: string;
@@ -106,14 +107,7 @@ const CONFIGS: Record<ActionCategory, ModeConfig> = {
 
 // Empty initial state — no pre-seeded action. User picks from the live CSDL
 // once it loads. Matches the empty-start pattern used across every mode.
-const initialState = (cat: ActionCategory): ExecuteActionState => ({
-  actionName: null,
-  boundRecordId: null,
-  paramValues: {},
-  headers: defaultWriteHeaders(),
-  category: cat,
-  dirty: new Set(),
-});
+const initialState = initialExecuteActionState;
 
 type RootClauseId = 'pick' | 'target' | 'params' | 'headers';
 
