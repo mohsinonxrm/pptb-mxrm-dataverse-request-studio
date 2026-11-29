@@ -191,9 +191,11 @@ has C# / HTTP / Python / PPTB.
   the next request.
 - **Import a cURL command** — More actions → **Import cURL command…** opens a
   pasted `curl` command (a browser's Copy as cURL, or DRS's own cURL code) in
-  the mode that sends it: Retrieve Multiple / Single, Create, Update, Upsert,
-  Delete, Execute Action / Custom API / Custom Action, or `$batch`. It's
-  filled in, not run, and credentials and browser headers are left out.
+  the mode that sends it: Retrieve Multiple / Single, Create, Update (a row,
+  or one column with `PUT`), Upsert, Delete, Associate / Disassociate
+  (`$ref`), Execute Action / Function / Custom API / Custom Action, or
+  `$batch`. It's filled in, not run, and credentials and browser headers are
+  left out.
 - **Antipattern advisories** — Surfaces real-time guidance per the
   [Microsoft query-antipatterns doc](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/query-antipatterns):
   `FilteringOnCalculatedColumns`, `LargeAmountOfLogicalAttributes`, large-text

@@ -48,7 +48,7 @@ import { NavPropertyPicker } from '../editors/NavPropertyPicker';
 import { AssociateTargetsEditor, targetsTitle } from '../editors/AssociateTargetsEditor';
 import { AllOrNothingOption } from '../editors/AllOrNothingOption';
 import { TargetEditor } from '../editors/TargetEditor';
-import { HeadersEditor, defaultWriteHeaders, headerItemsToObject } from '../editors/HeadersEditor';
+import { HeadersEditor, headerItemsToObject } from '../editors/HeadersEditor';
 import { CodeView } from '../views/CodeView';
 import { ResultsView } from '../views/ResultsView';
 import { findTable } from '../metadata/metadata';
@@ -82,18 +82,13 @@ import { disabledReasonFromAdvisories, firstBlocker } from '../primitives/adviso
 import { addRun, useRecentRuns } from '../state/runHistory';
 import { useResolvedState } from '../host/requestVariables';
 import { isRecordGuid } from '../primitives/guid';
+import { initialDisassociateState } from '../state/initialModeStates';
+import { useImportedRequest } from '../state/modeHandoff';
+import { importDisassociate } from '../engine/curlImport/applyImport';
 
 // Empty initial state — same pattern as MergeMode/AssociateMode. User picks
 // the table → source record → nav property → targets (if collection-valued).
-const initialState = (): DisassociateState => ({
-  table: '',
-  sourceId: null,
-  navProperty: null,
-  targetIds: [],
-  targetNames: {},
-  headers: defaultWriteHeaders(),
-  dirty: new Set(),
-});
+const initialState = initialDisassociateState;
 
 type RootClauseId = 'source' | 'nav' | 'target' | 'headers';
 
@@ -350,6 +345,17 @@ export function DisassociateMode({ themeMode }: { themeMode: ThemeMode }) {
     setLastSavedId(saved.id);
     setLastSavedHash(hashState(saved.state));
   };
+
+  // An imported request (cURL or a collection, #230 follow-up) opens here.
+  // Like a recent run, it isn't a saved entry, so the save baseline stays.
+  useImportedRequest('disassociate', (request) => {
+    if (request.modeId !== 'disassociate') return;
+    setState(importDisassociate(initialState(), request));
+    setResult(null);
+    setSourceName('');
+    setTab('builder');
+    setActivePath('source');
+  });
 
   const onLoadSaved = (entry: SavedRequest) => {
     if (entry.modeId !== 'disassociate') return;

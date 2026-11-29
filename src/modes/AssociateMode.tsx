@@ -47,7 +47,7 @@ import { NavPropertyPicker } from '../editors/NavPropertyPicker';
 import { AssociateTargetsEditor, targetsTitle } from '../editors/AssociateTargetsEditor';
 import { AllOrNothingOption } from '../editors/AllOrNothingOption';
 import { TargetEditor } from '../editors/TargetEditor';
-import { HeadersEditor, defaultWriteHeaders, headerItemsToObject } from '../editors/HeadersEditor';
+import { HeadersEditor, headerItemsToObject } from '../editors/HeadersEditor';
 import { CodeView } from '../views/CodeView';
 import { ResultsView } from '../views/ResultsView';
 import { findTable } from '../metadata/metadata';
@@ -81,19 +81,14 @@ import { invalidUrlPartReason } from '../primitives/urlParts';
 import { disabledReasonFromAdvisories, firstBlocker } from '../primitives/advisories';
 import { addRun, useRecentRuns } from '../state/runHistory';
 import { useResolvedState } from '../host/requestVariables';
+import { initialAssociateState } from '../state/initialModeStates';
+import { useImportedRequest } from '../state/modeHandoff';
+import { importAssociate } from '../engine/curlImport/applyImport';
 
 // Empty initial state. The user picks a table → record → nav property →
 // target(s) before the request can fire. Seeding with a mock account id
 // confused PPTB users on first load ("why is this account selected?").
-const initialState = (): AssociateState => ({
-  table: '',
-  sourceId: null,
-  navProperty: null,
-  targets: [],
-  targetNames: {},
-  headers: defaultWriteHeaders(),
-  dirty: new Set(),
-});
+const initialState = initialAssociateState;
 
 type RootClauseId = 'source' | 'nav' | 'targets' | 'preview' | 'headers';
 
@@ -111,6 +106,13 @@ export function AssociateMode({ themeMode }: { themeMode: ThemeMode }) {
   // findTable(), which is empty until the fetch lands — keying on `state`
   // alone left the URL / Code tab blank after picking a table (#78).
   const { table: liveTable } = useLiveTable(state.table || null);
+  // The requests name the target table's entity set, so its metadata has to
+  // be in too. Picking a target loads it; a loaded or imported request
+  // (#230 follow-up) never visits the picker.
+  const targetEntity = state.navProperty
+    ? liveTable?.navigationProperties.find((n) => n.name === state.navProperty)?.targetEntity
+    : undefined;
+  const { table: liveTarget } = useLiveTable(targetEntity ?? null);
   // Every table, not just the pickers' scope: a saved request's table only
   // has to exist (#44).
   const { allEntities: entities } = useScopedEntities();
@@ -131,11 +133,11 @@ export function AssociateMode({ themeMode }: { themeMode: ThemeMode }) {
   const [sourceName, setSourceName] = useState<string>('');
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const built = useMemo(() => buildAssociate(shown), [shown, liveTable]);
+  const built = useMemo(() => buildAssociate(shown), [shown, liveTable, liveTarget]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const body = useMemo(() => buildAssociateBody(shown), [shown, liveTable]);
+  const body = useMemo(() => buildAssociateBody(shown), [shown, liveTable, liveTarget]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const requests = useMemo(() => buildAssociateRequests(shown), [shown, liveTable]);
+  const requests = useMemo(() => buildAssociateRequests(shown), [shown, liveTable, liveTarget]);
 
   const tbl = findTable(state.table);
   const nav = state.navProperty
@@ -248,6 +250,17 @@ export function AssociateMode({ themeMode }: { themeMode: ThemeMode }) {
     setLastSavedId(saved.id);
     setLastSavedHash(hashState(saved.state));
   };
+
+  // An imported request (cURL or a collection, #230 follow-up) opens here.
+  // Like a recent run, it isn't a saved entry, so the save baseline stays.
+  useImportedRequest('associate', (request) => {
+    if (request.modeId !== 'associate') return;
+    setState(importAssociate(initialState(), request));
+    setResult(null);
+    setSourceName('');
+    setTab('builder');
+    setActivePath('source');
+  });
 
   const onLoadSaved = (entry: SavedRequest) => {
     if (entry.modeId !== 'associate') return;

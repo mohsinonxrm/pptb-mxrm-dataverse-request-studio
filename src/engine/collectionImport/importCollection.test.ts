@@ -8,7 +8,27 @@ vi.mock('../../env/environment', async (importOriginal) => ({
   ENV: { name: 'Test', host: 'contoso.crm.dynamics.com', apiBase: '/api/data/v9.2', user: '' },
 }));
 
+const FUNCTIONS = vi.hoisted(() => ({
+  GetTimeZoneCodeByLocalizedName: {
+    name: 'GetTimeZoneCodeByLocalizedName',
+    kind: 'Function',
+    namespace: 'Microsoft.Dynamics.CRM',
+    binding: { kind: 'unbound' },
+    parameters: [
+      { name: 'LocalizedStandardName', type: 'Edm.String', required: true },
+      { name: 'LocaleId', type: 'Edm.Int32', required: true },
+    ],
+    returnType: { kind: 'none' },
+    source: 'oob',
+  },
+}));
+vi.mock('../../host/csdlProvider', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../host/csdlProvider')>()),
+  findActionSync: (name: string) => (FUNCTIONS as Record<string, unknown>)[name],
+}));
+
 import { importCollection, savedStateFor } from './importCollection';
+import type { CsdlAction } from '../../metadata/actionsCsdl';
 import { readCollectionFile, type CollectionFile } from './collectionFile';
 import type { CurlImportContext } from '../curlImport/curlImport';
 import { buildCollection, type CollectionFormat } from '../collectionFormats';
@@ -16,6 +36,9 @@ import { collectionVariables, savedToCollectionItem } from '../savedToCollection
 import { variableMap } from '../variables';
 import {
   importedEntryProblem,
+  serializeAssociate,
+  serializeDisassociate,
+  serializeExecuteFunction,
   serializeCreate,
   serializeDelete,
   serializeRetrieveMultiple,
@@ -24,7 +47,10 @@ import {
   type SavedRequest,
 } from '../../state/savedRequests';
 import {
+  initialAssociateState,
   initialCreateState,
+  initialDisassociateState,
+  initialExecuteFunctionState,
   initialDeleteState,
   initialRetrieveMultipleState,
   initialRetrieveSingleState,
@@ -47,7 +73,8 @@ const ctx: CurlImportContext = {
   host: 'contoso.crm.dynamics.com',
   resolveEntitySet: (set) => ({ accounts: 'account', contacts: 'contact' })[set],
   loadTable: async (logical) => ({ account, contact })[logical as 'account'],
-  findAction: async () => undefined,
+  findAction: async (name) =>
+    (FUNCTIONS as unknown as Record<string, CsdlAction>)[name] ?? undefined,
 };
 
 const entry = (name: string, modeId: SavedRequest['modeId'], state: unknown): SavedRequest => ({
@@ -425,4 +452,91 @@ describe('an untrusted file', () => {
     expect(Date.now() - t).toBeLessThan(2000);
     expect(r.entries[0].saved?.modeId).toBe('retrieve-multiple');
   });
+});
+
+describe('relate, functions and single-column PUT export and import back (#230 follow-up)', () => {
+  const CONTACT = '00000000-0000-0000-0000-0000000000c1';
+  const more = (): SavedRequest[] => [
+    entry(
+      'Link a contact',
+      'associate',
+      serializeAssociate({
+        ...initialAssociateState(),
+        table: 'account',
+        sourceId: ID,
+        navProperty: 'contact_customer_accounts',
+        targets: [CONTACT],
+      }),
+    ),
+    entry(
+      'Unlink a contact',
+      'disassociate',
+      serializeDisassociate({
+        ...initialDisassociateState(),
+        table: 'account',
+        sourceId: '{{acct}}',
+        navProperty: 'contact_customer_accounts',
+        targetIds: [CONTACT],
+      }),
+    ),
+    entry(
+      'Clear the primary contact',
+      'disassociate',
+      serializeDisassociate({
+        ...initialDisassociateState(),
+        table: 'account',
+        sourceId: ID,
+        navProperty: 'primarycontactid',
+      }),
+    ),
+    entry(
+      'Time zone code',
+      'exec-function',
+      serializeExecuteFunction({
+        ...initialExecuteFunctionState(),
+        functionName: 'GetTimeZoneCodeByLocalizedName',
+        paramValues: { LocalizedStandardName: "Pacific 'Standard' Time", LocaleId: 1033 },
+      }),
+    ),
+    entry(
+      'Set employees',
+      'update',
+      serializeUpdate({
+        ...initialUpdateState(),
+        table: 'account',
+        recordId: ID,
+        method: 'PUT',
+        putColumn: 'numberofemployees',
+        fieldValues: { numberofemployees: 42 },
+      }),
+    ),
+  ];
+
+  for (const fmt of ['postman', 'insomnia', 'bruno'] as const) {
+    it(`${fmt}`, async () => {
+      const lib = more();
+      const { entries } = await importCollection(readCollectionFile(exportAs(fmt, lib)), ctx);
+      expect(entries.map((e) => e.skipped)).toEqual(lib.map(() => undefined));
+      entries.forEach((e, i) => {
+        // Clearing a lookup is sent as PATCH <nav>@odata.bind: null, so it
+        // comes back as the Update that sends that PATCH.
+        if (lib[i].name === 'Clear the primary contact') {
+          expect(e.saved!.modeId).toBe('update');
+          const { method, path, body } = wire({ name: e.name, ...e.saved! }) as {
+            method: string;
+            path: string;
+            body: unknown;
+          };
+          expect({ method, path, body }).toMatchObject({
+            method: 'PATCH',
+            path: `/api/data/v9.2/accounts(${ID})`,
+          });
+          expect(JSON.stringify(body)).toContain('"primarycontactid@odata.bind":null');
+          return;
+        }
+        expect(e.saved!.modeId).toBe(lib[i].modeId);
+        expect(wire({ name: e.name, ...e.saved! })).toEqual(wire(lib[i]));
+      });
+    });
+  }
 });

@@ -53,6 +53,32 @@ const ACTIONS: Record<string, CsdlAction> = {
     binding: { kind: 'entity', entityType: 'account' },
   }),
   WhoAmI: action('WhoAmI', { kind: 'Function' }),
+  GetTimeZoneCodeByLocalizedName: action('GetTimeZoneCodeByLocalizedName', {
+    kind: 'Function',
+    parameters: [
+      { name: 'LocalizedStandardName', type: 'Edm.String', required: true },
+      { name: 'LocaleId', type: 'Edm.Int32', required: true },
+    ],
+  }),
+  new_Score: action('new_Score', {
+    kind: 'Function',
+    source: 'custom-api',
+    binding: { kind: 'entity', entityType: 'account' },
+    parameters: [
+      {
+        name: 'Filters',
+        type: 'OptionSetValue',
+        required: false,
+        enumType: 'Microsoft.Dynamics.CRM.EntityFilters',
+        enumIsFlags: true,
+        optionSet: [
+          { value: 1, label: 'Entity' },
+          { value: 2, label: 'Attributes' },
+        ],
+      },
+      { name: 'Owner', type: 'EntityReference', entityType: 'contact', required: false },
+    ],
+  }),
 };
 
 const ctx: CurlImportContext = {
@@ -227,7 +253,7 @@ describe('actions', () => {
   });
 
   it('refuses functions and unknown names', async () => {
-    expect((await run(`curl '${ORG}/WhoAmI'`)).errors.join()).toMatch(/doesn't open functions yet/);
+    expect((await run(`curl '${ORG}/WhoAmI'`)).request?.modeId).toBe('exec-function');
     expect((await run(`curl -X POST '${ORG}/WhoAmI'`)).errors.join()).toMatch(
       /No action named WhoAmI/,
     );
@@ -419,7 +445,7 @@ describe('untrusted input', () => {
     [`curl '${ORG}/accounts(accountnumber=%27A1%27)'`, /alternate key/],
     [
       `curl -X POST '${ORG}/accounts(${ID})/contact_customer_accounts/$ref' -d '{}'`,
-      /associations/,
+      /The body needs the row to add/,
     ],
     [`curl -X OPTIONS '${ORG}/accounts'`, /isn't a Dataverse Web API method/],
     [`curl '${ORG}/accounts' -H 'Bad Name: 1'`, /isn't a header name/],
@@ -559,5 +585,168 @@ describe('nothing changes quietly (review of #271)', () => {
     expect(w).toMatch(/Left out MSCRM.BypassCustomPluginExecution on the batch itself/);
     expect(w).toMatch(/Request 1 is for evil\.example\.com/);
     expect(w).toMatch(/Request 1 runs as another user \(mscrmcallerid\)/);
+  });
+});
+
+describe('functions (#230 follow-up)', () => {
+  it('opens a call with no parameters', async () => {
+    const r = await run(`curl '${ORG}/WhoAmI()'`);
+    expect(r.errors).toEqual([]);
+    expect(r.request).toMatchObject({
+      modeId: 'exec-function',
+      functionName: 'WhoAmI',
+      boundRecordId: null,
+      paramValues: {},
+      category: 'oob',
+    });
+  });
+
+  it('reads inline parameters, quotes and commas included', async () => {
+    const r = await run(
+      `curl "${ORG}/GetTimeZoneCodeByLocalizedName(LocalizedStandardName='Pacific, ''US''',LocaleId=1033)"`,
+    );
+    expect(r.errors).toEqual([]);
+    expect(r.request).toMatchObject({
+      modeId: 'exec-function',
+      paramValues: { LocalizedStandardName: "Pacific, 'US'", LocaleId: 1033 },
+      useParamAliases: false,
+    });
+  });
+
+  it('reads @p aliases from the query string, and leaves out the rest', async () => {
+    const r = await run(
+      `curl "${ORG}/GetTimeZoneCodeByLocalizedName(LocalizedStandardName=@p1,LocaleId=@p2)?@p1='Pacific%20Standard%20Time'&@p2=1033&@p9=1"`,
+    );
+    expect(r.errors).toEqual([]);
+    expect(r.request).toMatchObject({
+      paramValues: { LocalizedStandardName: 'Pacific Standard Time', LocaleId: 1033 },
+      useParamAliases: true,
+    });
+    expect(r.warnings.join()).toMatch(/Left out @p9/);
+  });
+
+  it('a bound custom API function: enum flags and a row reference', async () => {
+    const CONTACT = '00000000-0000-0000-0000-0000000000c1';
+    const r = await run(
+      `curl "${ORG}/accounts(${ID})/Microsoft.Dynamics.CRM.new_Score(Filters=@f,Owner=@o)?@f=Microsoft.Dynamics.CRM.EntityFilters'Entity,Attributes'&@o={'@odata.id':'contacts(${CONTACT})'}"`,
+    );
+    expect(r.errors).toEqual([]);
+    expect(r.request).toMatchObject({
+      modeId: 'exec-function',
+      functionName: 'new_Score',
+      boundRecordId: ID,
+      category: 'custom-api',
+      paramValues: { Filters: 3, Owner: { id: CONTACT, entityType: 'contact' } },
+    });
+  });
+
+  it('refuses unknown parameters, missing aliases and the wrong binding', async () => {
+    expect((await run(`curl "${ORG}/WhoAmI(Nope=1)"`)).errors.join()).toMatch(
+      /has no parameter named "Nope"/,
+    );
+    expect(
+      (
+        await run(`curl "${ORG}/GetTimeZoneCodeByLocalizedName(LocalizedStandardName=@p1)"`)
+      ).errors.join(),
+    ).toMatch(/@p1, which the query string doesn't give/);
+    expect((await run(`curl "${ORG}/new_Score()"`)).errors.join()).toMatch(/is bound to account/);
+    expect(
+      (await run(`curl "${ORG}/accounts/Microsoft.Dynamics.CRM.new_Score()"`)).errors.join(),
+    ).toMatch(/bound to one row/);
+  });
+});
+
+describe('$ref (#230 follow-up)', () => {
+  const CONTACT = '00000000-0000-0000-0000-0000000000c1';
+
+  it('POST to a collection-valued navigation is an Associate', async () => {
+    const r = await run(
+      `curl -X POST '${ORG}/accounts(${ID})/contact_customer_accounts/$ref' -H 'Content-Type: application/json' -d '{"@odata.id":"${ORG}/contacts(${CONTACT})"}'`,
+    );
+    expect(r.errors).toEqual([]);
+    expect(r.request).toMatchObject({
+      modeId: 'associate',
+      table: 'account',
+      sourceId: ID,
+      navProperty: 'contact_customer_accounts',
+      targets: [CONTACT],
+    });
+  });
+
+  it('PUT to a lookup is an Associate; POST to it is refused', async () => {
+    const put = await run(
+      `curl -X PUT '${ORG}/accounts(${ID})/primarycontactid/$ref' -d '{"@odata.id":"contacts(${CONTACT})"}'`,
+    );
+    expect(put.request).toMatchObject({ modeId: 'associate', navProperty: 'primarycontactid' });
+    const post = await run(
+      `curl -X POST '${ORG}/accounts(${ID})/primarycontactid/$ref' -d '{"@odata.id":"contacts(${CONTACT})"}'`,
+    );
+    expect(post.errors.join()).toMatch(/is a lookup: set it with PUT/);
+  });
+
+  it('DELETE is a Disassociate: by key, by $id, or a lookup', async () => {
+    const byKey = await run(
+      `curl -X DELETE '${ORG}/accounts(${ID})/contact_customer_accounts(${CONTACT})/$ref'`,
+    );
+    expect(byKey.request).toMatchObject({ modeId: 'disassociate', targetIds: [CONTACT] });
+    const byId = await run(
+      `curl -X DELETE '${ORG}/accounts(${ID})/contact_customer_accounts/$ref?$id=${ORG}/contacts(${CONTACT})'`,
+    );
+    expect(byId.request).toMatchObject({ modeId: 'disassociate', targetIds: [CONTACT] });
+    const lookup = await run(`curl -X DELETE '${ORG}/accounts(${ID})/primarycontactid/$ref'`);
+    expect(lookup.request).toMatchObject({
+      modeId: 'disassociate',
+      navProperty: 'primarycontactid',
+      targetIds: [],
+    });
+  });
+
+  it('refuses the wrong table, an unknown navigation and a collection without a row', async () => {
+    expect(
+      (
+        await run(
+          `curl -X POST '${ORG}/accounts(${ID})/contact_customer_accounts/$ref' -d '{"@odata.id":"accounts(${ID})"}'`,
+        )
+      ).errors.join(),
+    ).toMatch(/names a accounts row; contact_customer_accounts relates contact rows/);
+    expect((await run(`curl -X DELETE '${ORG}/accounts(${ID})/nope/$ref'`)).errors.join()).toMatch(
+      /no navigation property named "nope"/,
+    );
+    expect(
+      (
+        await run(`curl -X DELETE '${ORG}/accounts(${ID})/contact_customer_accounts/$ref'`)
+      ).errors.join(),
+    ).toMatch(/relates many rows: name the one to remove/);
+  });
+});
+
+describe('single-column PUT (#230 follow-up)', () => {
+  it('opens Update on the column with its value', async () => {
+    const r = await run(
+      `curl -X PUT '${ORG}/accounts(${ID})/numberofemployees' -H 'If-Match: *' -d '{"value": 42}'`,
+    );
+    expect(r.errors).toEqual([]);
+    expect(r.request).toMatchObject({
+      modeId: 'update',
+      recordId: ID,
+      concurrency: { kind: 'update-only' },
+      put: { column: 'numberofemployees', value: 42 },
+    });
+  });
+
+  it('refuses a body without value, a null, a wrong type and an unknown column', async () => {
+    const err = async (cmd: string) => (await run(cmd)).errors.join();
+    expect(await err(`curl -X PUT '${ORG}/accounts(${ID})/name' -d '{"name":"x"}'`)).toMatch(
+      /sends \{"value": …\}/,
+    );
+    expect(await err(`curl -X PUT '${ORG}/accounts(${ID})/name' -d '{"value":null}'`)).toMatch(
+      /Clearing name isn't a PUT/,
+    );
+    expect(
+      await err(`curl -X PUT '${ORG}/accounts(${ID})/numberofemployees' -d '{"value":"many"}'`),
+    ).toMatch(/numberofemployees/);
+    expect(await err(`curl -X PUT '${ORG}/accounts(${ID})/nope' -d '{"value":1}'`)).toMatch(
+      /no column named "nope"/,
+    );
   });
 });

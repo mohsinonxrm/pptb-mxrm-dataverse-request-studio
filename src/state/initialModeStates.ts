@@ -7,7 +7,8 @@ import { emptyPrefer } from '../editors/PreferEditor';
 import { defaultReadHeaders, defaultWriteHeaders } from '../editors/HeadersEditor';
 import { newId } from '../editors/filter/filterTree';
 import type { RetrieveMultipleState, RetrieveSingleState } from './readState';
-import type { ExecuteActionState } from './executeState';
+import type { ExecuteActionState, ExecuteFunctionState } from './executeState';
+import type { AssociateState, DisassociateState } from './relateState';
 import {
   defaultBypassOptions,
   type CreateState,
@@ -118,5 +119,35 @@ export const initialExecuteActionState = (cat: ActionCategory): ExecuteActionSta
   paramValues: {},
   headers: defaultWriteHeaders(),
   category: cat,
+  dirty: new Set(),
+});
+
+export const initialExecuteFunctionState = (): ExecuteFunctionState => ({
+  functionName: null,
+  boundRecordId: null,
+  paramValues: {},
+  useParamAliases: true,
+  headers: defaultReadHeaders(),
+  category: 'oob',
+  dirty: new Set(),
+});
+
+export const initialAssociateState = (): AssociateState => ({
+  table: '',
+  sourceId: null,
+  navProperty: null,
+  targets: [],
+  targetNames: {},
+  headers: defaultWriteHeaders(),
+  dirty: new Set(),
+});
+
+export const initialDisassociateState = (): DisassociateState => ({
+  table: '',
+  sourceId: null,
+  navProperty: null,
+  targetIds: [],
+  targetNames: {},
+  headers: defaultWriteHeaders(),
   dirty: new Set(),
 });

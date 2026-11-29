@@ -40,6 +40,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a name, suggested from the table (`accountId`, `accountEtag`), and sets that
   variable for the environment: a new one, or a new value for an existing one
   (a secret stays secret). The next request can use it as `{{accountId}}`.
+- **Imports open relationships, functions and single-column updates**
+  ([#230]). A pasted cURL command or a collection's request can now be:
+  - a `$ref`: `POST` / `PUT` opens Associate, and `DELETE` opens
+    Disassociate (by key, by `$id`, or a lookup);
+  - a function call, unbound or bound: it opens Execute Function, with its
+    parameters read inline or from `@p` aliases;
+  - `PUT <set>(<id>)/<column>` with `{"value": …}`: it opens Update on that
+    column.
+
+  Each is checked like the rest: GUID ids, a navigation property the table
+  has, a row of the right table, a parameter the function has, a value the
+  column takes.
 - **Import a Postman, Insomnia or Bruno collection** ([#230]). The Saved
   library's **Import** takes a Postman collection (v2.0 / v2.1), an Insomnia
   v4 export or a Bruno collection JSON, as well as a DRS export. A dialog
@@ -110,6 +122,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 🐛 Fixed
 
+- **An Associate runs before its target table is loaded** ([#230]). A
+  loaded or imported Associate failed with "Pick at least one target" until
+  a target was picked by hand, because the requests name the target table's
+  entity set. The mode and Send now load that table first.
 - **A variable can't add a request to a `$batch`** ([#227]). A request URL
   whose variable's value had a line break went into the batch as is, so the
   value could start another request. Batch now refuses a URL with a line

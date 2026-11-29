@@ -63,6 +63,25 @@ The saved-requests import refused an entry whose record id was a `{{name}}` plac
 
 ## Not in this PR
 
-- Associate / Disassociate (`$ref`), functions, single-column PUT and file uploads. The cURL import doesn't open these either, so widening both is one follow-up.
+- File uploads. The cURL import doesn't open them either.
+- Associate / Disassociate (`$ref`), functions and single-column PUT were left out of this PR and added straight after, for both imports. See "Follow-up" below.
 - Insomnia v5 (YAML) and Bruno `.bru` folders.
 - Postman environment files, imported as environment variables.
+
+## Follow-up: $ref, functions and single-column PUT
+
+The shared reader (`importCommand`) now opens these, so the cURL import and a collection import both get them.
+
+- **`$ref`.**
+  - `POST <set>(<id>)/<nav>/$ref` for a collection-valued navigation, and `PUT …/<nav>/$ref` for a lookup, become an Associate. The body's `@odata.id` must name a row of the navigation's target table.
+  - `DELETE …/<nav>(<rid>)/$ref`, `DELETE …/<nav>/$ref?$id=…` and, for a lookup, `DELETE …/<nav>/$ref` become a Disassociate.
+  - The method has to fit the navigation's cardinality.
+- **Functions.**
+  - `GET <Function>(…)`, unbound or bound (`<set>[(<id>)]/Microsoft.Dynamics.CRM.<Function>(…)`), become an Execute Function call.
+  - Parameters are read inline or from `@p` aliases, and each URL literal is turned into the JSON value `decodeParamFromBody` already reads. Literals: quoted text with `''`, numbers, booleans, `null`, enum members (flags combined), `{'@odata.id': …}` references, JSON lists, and unquoted GUIDs and dates.
+  - An unbound call is recognised before the path is split, so a parameter holding `)` still reads.
+- **Single-column PUT.**
+  - `PUT <set>(<id>)/<column>` with `{"value": …}` opens Update in PUT mode on that column. The value is read with `decodeFieldBody`, as a PATCH body is.
+  - A `null` value is refused: clearing a column is a `DELETE` of the column.
+- **Round trip.** A DRS export of these imports back to the same request. The exception is clearing a lookup: Disassociate sends that as `PATCH <nav>@odata.bind: null`, so it comes back as the Update that sends that PATCH.
+- **Found live.** An imported Associate failed with "Pick at least one target" (400, not sent). `buildAssociateRequests` needs the target table's metadata, which only the target picker loaded. The mode now subscribes to the navigation's target table, and `executeAssociate` loads it before building. A saved Associate run in a fresh session had the same gap.
