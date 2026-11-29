@@ -16,6 +16,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Globe20Regular } from '@fluentui/react-icons';
 import { CrossOrgSavedDialog } from './CrossOrgSavedDialog';
+import { ImportCollectionDialog } from './ImportCollectionDialog';
+import { collectionFormatOf } from '../engine/collectionImport/collectionFile';
 import {
   Dialog,
   DialogTrigger,
@@ -749,11 +751,17 @@ function SavedLibraryTransfer({
   const [busy, setBusy] = useState(false);
   const [confirmingReset, setConfirmingReset] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const [collectionText, setCollectionText] = useState<string | null>(null);
 
   const fail = (title: string, e: unknown) =>
     setStatus({ intent: 'error', title, text: e instanceof Error ? e.message : String(e) });
 
   const applyImport = (text: string) => {
+    // A Postman, Insomnia or Bruno collection opens the import dialog (#230).
+    if (isCollectionText(text)) {
+      setCollectionText(text);
+      return;
+    }
     try {
       const { entries, invalid, problems } = parseSavedImport(text);
       const r = importEntries(entries);
@@ -923,7 +931,7 @@ function SavedLibraryTransfer({
     try {
       const path = await tbHost.fileSystem.selectPath({
         type: 'file',
-        title: 'Import saved requests',
+        title: 'Import saved requests or a collection',
         buttonLabel: 'Import',
         filters: JSON_FILTER,
       });
@@ -937,6 +945,14 @@ function SavedLibraryTransfer({
 
   return (
     <div className={s.transfer}>
+      {/* Rendered inside the popover surface: its portal counts as inside the popover. */}
+      <ImportCollectionDialog
+        text={collectionText}
+        onClose={(done) => {
+          setCollectionText(null);
+          if (done) setStatus(done);
+        }}
+      />
       {health.unreadable && (
         <MessageBar layout="multiline" intent="error">
           <MessageBarBody>
@@ -1032,7 +1048,7 @@ function SavedLibraryTransfer({
           </MenuPopover>
         </Menu>
         <Tooltip
-          content="Add saved requests from an exported JSON file to this connection"
+          content="Add saved requests to this connection from a DRS export, or from a Postman, Insomnia or Bruno collection"
           relationship="description"
         >
           <Button
@@ -1105,3 +1121,14 @@ function timeAgo(epochMs: number): string {
 // Use the same icon name as the file's primary, for callers that want
 // to import individually rather than spreading via the button.
 export { Save20Regular as SaveIcon, Open16Regular as OpenIcon };
+
+/** True when `text` is a Postman, Insomnia or Bruno collection (#230), not a DRS export. */
+function isCollectionText(text: string): boolean {
+  try {
+    return (
+      collectionFormatOf(JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text)) != null
+    );
+  } catch {
+    return false;
+  }
+}

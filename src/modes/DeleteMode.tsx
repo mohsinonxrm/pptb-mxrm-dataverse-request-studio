@@ -73,7 +73,7 @@ import { notify } from '../shell/dialogs';
 import { useStudioStyles } from '../primitives/styles';
 import { TargetEditor } from '../editors/TargetEditor';
 import { PaneHead } from '../editors/PaneHead';
-import { HeadersEditor, defaultWriteHeaders, headerItemsToObject } from '../editors/HeadersEditor';
+import { HeadersEditor, headerItemsToObject } from '../editors/HeadersEditor';
 import { PreconditionEditor, etagProblem } from '../editors/PreconditionEditor';
 import { BypassEditor, summarize as summarizeBypass } from '../editors/BypassEditor';
 import { detectBypassAdvisories } from '../engine/bypassAdvisories';
@@ -84,7 +84,7 @@ import { findTable } from '../metadata/metadata';
 import { findRequestType } from '../registry/requestTypes';
 import { buildDelete } from '../engine/urlBuilder';
 import { runtime, type ExecResult } from '../engine/runtime';
-import { defaultBypassOptions, type DeleteState, type DeleteScope } from '../state/writeState';
+import { type DeleteState, type DeleteScope } from '../state/writeState';
 import type { RecentRun } from '../state/readState';
 import type { ThemeMode } from '../theme/theme';
 import { useLiveTable } from '../host/useLiveMetadata';
@@ -115,19 +115,9 @@ import { useResolvedState } from '../host/requestVariables';
 import { importDelete } from '../engine/curlImport/applyImport';
 import { composeHeaderItems } from '../engine/requestHeaders';
 import { BatchTransportNote } from '../primitives/BatchTransportNote';
+import { initialDeleteState } from '../state/initialModeStates';
 
-const initialState = (): DeleteState => ({
-  table: '',
-  recordId: null,
-  scope: { kind: 'whole-row' },
-  concurrency: { kind: 'none' },
-  headers: defaultWriteHeaders(),
-  bypassCustomPlugins: false,
-  bypass: defaultBypassOptions(),
-  confirmText: '',
-  acknowledged: false,
-  dirty: new Set(),
-});
+const initialState = initialDeleteState;
 
 type RootClauseId = 'target' | 'scope' | 'confirmation' | 'precondition' | 'headers' | 'bypass';
 

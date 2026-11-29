@@ -38,8 +38,8 @@ import { notify } from '../shell/dialogs';
 import { TargetEditor } from '../editors/TargetEditor';
 import { SelectEditor } from '../editors/SelectEditor';
 import { FieldSetEditor, seedRequiredFieldValues } from '../editors/FieldSetEditor';
-import { PreferEditor, emptyPrefer, preferToHeaderString } from '../editors/PreferEditor';
-import { HeadersEditor, defaultWriteHeaders, headerItemsToObject } from '../editors/HeadersEditor';
+import { PreferEditor, preferToHeaderString } from '../editors/PreferEditor';
+import { HeadersEditor, headerItemsToObject } from '../editors/HeadersEditor';
 import { BypassEditor, summarize as summarizeBypass } from '../editors/BypassEditor';
 import { detectBypassAdvisories } from '../engine/bypassAdvisories';
 import { disabledReasonFromAdvisories, firstBlocker } from '../primitives/advisories';
@@ -51,7 +51,7 @@ import { findTable } from '../metadata/metadata';
 import { findRequestType } from '../registry/requestTypes';
 import { buildCreate, buildCreateBody } from '../engine/urlBuilder';
 import { runtime, type ExecResult } from '../engine/runtime';
-import { defaultBypassOptions, type CreateState, type CreateFieldValue } from '../state/writeState';
+import { type CreateState, type CreateFieldValue } from '../state/writeState';
 import type { RecentRun } from '../state/readState';
 import type { ThemeMode } from '../theme/theme';
 import { useLiveTable } from '../host/useLiveMetadata';
@@ -74,6 +74,7 @@ import { useResolvedState } from '../host/requestVariables';
 import { importCreate } from '../engine/curlImport/applyImport';
 import { composeHeaderItems } from '../engine/requestHeaders';
 import { requiredStatus } from '../primitives/clauseStatus';
+import { initialCreateState } from '../state/initialModeStates';
 
 // ──────────────────────────────────────────────────────────────
 // Initial state
@@ -83,18 +84,7 @@ import { requiredStatus } from '../primitives/clauseStatus';
 // Previously this seeded "account" with a hardcoded sample name, which
 // was active misinformation against a live org that may not even have
 // the account entity provisioned.
-const initialState = (): CreateState => ({
-  table: '',
-  fieldValues: {},
-  nullFields: [],
-  rawBody: null,
-  prefer: { ...emptyPrefer(), formattedValues: true, returnRepresentation: true },
-  headers: defaultWriteHeaders(),
-  returnSelect: [],
-  duplicateDetection: false,
-  bypass: defaultBypassOptions(),
-  dirty: new Set(),
-});
+const initialState = initialCreateState;
 
 type RootClauseId = 'target' | 'fieldset' | 'prefer' | 'returnselect' | 'headers' | 'bypass';
 

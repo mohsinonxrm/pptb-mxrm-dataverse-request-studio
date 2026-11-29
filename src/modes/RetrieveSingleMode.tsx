@@ -46,8 +46,8 @@ import { ModeShell } from '../shell/ModeShell';
 import { notify } from '../shell/dialogs';
 import { TargetEditor } from '../editors/TargetEditor';
 import { SelectEditor } from '../editors/SelectEditor';
-import { PreferEditor, emptyPrefer, preferToHeaderString } from '../editors/PreferEditor';
-import { HeadersEditor, defaultReadHeaders, headerItemsToObject } from '../editors/HeadersEditor';
+import { PreferEditor, preferToHeaderString } from '../editors/PreferEditor';
+import { HeadersEditor, headerItemsToObject } from '../editors/HeadersEditor';
 import { ExpandRouter } from '../editors/expand/ExpandRouter';
 import { CodeView } from '../views/CodeView';
 import { ResultsView } from '../views/ResultsView';
@@ -81,18 +81,9 @@ import { addRun, useRecentRuns } from '../state/runHistory';
 import { importRetrieveSingle } from '../engine/curlImport/applyImport';
 import { useResolvedState } from '../host/requestVariables';
 import { placeholdersIn } from '../engine/variables';
+import { initialRetrieveSingleState } from '../state/initialModeStates';
 
-const initialState = (): RetrieveSingleState => ({
-  table: '',
-  recordId: null,
-  select: [],
-  expand: [],
-  prefer: { ...emptyPrefer(), formattedValues: true },
-  // If-None-Match used to be on (`null`) by default. Execute sends it now
-  // (#109), and `null` never matches an etag, so it's off until you add one.
-  headers: defaultReadHeaders(),
-  dirty: new Set(),
-});
+const initialState = initialRetrieveSingleState;
 
 type RootClauseId = 'target' | 'select' | 'prefer' | 'headers';
 

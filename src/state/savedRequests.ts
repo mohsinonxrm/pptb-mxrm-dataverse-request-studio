@@ -822,6 +822,10 @@ function listOf(v: unknown, label: string): UrlPart[] {
   return Array.isArray(v) ? v.map((x) => [label, x] as const) : v == null ? [] : [[label, v]];
 }
 
+/** True for a value that's one `{{name}}` placeholder and nothing else. */
+const isWholePlaceholder = (v: unknown): boolean =>
+  typeof v === 'string' && /^\{\{\s*[A-Za-z_][A-Za-z0-9_.-]*\s*\}\}$/.test(v);
+
 /**
  * Why an entry from outside this library (an import file, another
  * connection's library) can't be loaded safely, or null (#221). Its ids must
@@ -833,11 +837,14 @@ export function importedEntryProblem(e: SavedRequest): string | null {
   const s = e.state as Record<string, unknown>;
   const parts = IMPORT_URL_PARTS[e.modeId]?.(s) ?? { ids: [], names: [] };
   const names: UrlPart[] = [['Table', s.table], ...parts.names];
-  for (const [label, value] of [...parts.ids, ...names]) {
+  // A record id can be a `{{name}}` placeholder (#227): the mode checks its
+  // value, resolved, before anything is sent.
+  const ids = parts.ids.filter(([, value]) => !isWholePlaceholder(value));
+  for (const [label, value] of [...ids, ...names]) {
     if (value != null && typeof value !== 'string') return `${label} isn't text.`;
   }
   const text = (ps: UrlPart[]) => ps as ReadonlyArray<readonly [string, string | null | undefined]>;
-  const reason = invalidUrlPartReason(text(parts.ids), text(names));
+  const reason = invalidUrlPartReason(text(ids), text(names));
   if (reason) return reason;
   try {
     return parts.problems?.()[0] ?? null;
@@ -1258,4 +1265,13 @@ export function newSavedId(): string {
     return `sv_${crypto.randomUUID()}`;
   }
   return `sv_${Date.now().toString(36)}_${Math.floor(Math.random() * 1e6).toString(36)}`;
+}
+
+/** First of `name (2)`, `name (3)`, … not yet taken: names are unique in a library (#125). */
+export function freeSavedName(name: string, isTaken: (n: string) => boolean): string {
+  const base = name.replace(/\s*\(\d+\)$/, '');
+  for (let n = 2; ; n++) {
+    const candidate = `${base} (${n})`;
+    if (!isTaken(candidate)) return candidate;
+  }
 }

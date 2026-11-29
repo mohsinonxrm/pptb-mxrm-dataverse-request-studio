@@ -205,3 +205,18 @@ describe('serialize / deserialize', () => {
     expect(back.dirty.size).toBe(0);
   });
 });
+
+describe('a request line from a variable (#230 review)', () => {
+  it('refuses a URL with a line break: it would start another request', () => {
+    const r = itemToWire(
+      newItem('custom', {
+        method: 'GET',
+        url: 'accounts HTTP/1.1\r\n\r\n--batch_1\r\nDELETE accounts(00000000-0000-0000-0000-000000000001)',
+      }),
+    );
+    expect(r.wire).toBeNull();
+    expect(r.problems.map((p) => p.message)).toContain(
+      'The request URL has a line break or control character.',
+    );
+  });
+});

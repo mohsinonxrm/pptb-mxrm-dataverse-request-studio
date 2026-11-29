@@ -131,12 +131,20 @@ function stringRegions(text: string): (offset: number) => boolean {
     }
   }
   if (inString) ends.push(text.length);
+  // The last string starting before `offset`, by binary search: a body with
+  // many placeholders stays linear-ish (an imported file can be large, #230).
   return (offset) => {
-    for (let k = 0; k < starts.length; k++) {
-      if (offset > starts[k] && offset < ends[k]) return true;
-      if (starts[k] > offset) return false;
+    let lo = 0;
+    let hi = starts.length - 1;
+    let k = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (starts[mid] < offset) {
+        k = mid;
+        lo = mid + 1;
+      } else hi = mid - 1;
     }
-    return false;
+    return k >= 0 && offset < ends[k];
   };
 }
 
@@ -292,6 +300,60 @@ export function untokenize(
     const name = names[Number(quoted ?? bare)];
     return name === undefined ? whole : ref(name);
   });
+}
+
+// ── Keeping placeholders through an import (#230) ──────────────────────
+//
+// A collection's requests go through the same reader as a pasted curl
+// command, which wants a GUID for a record id and a JSON object for a body.
+// So each placeholder is swapped for a token that passes: a GUID-shaped one
+// where a record id goes (`accounts({{acct}})`, or a variable whose value
+// is a GUID), the quoted export token outside a JSON string, the bare export
+// token anywhere else. `untokenizeImport` puts the placeholders back.
+
+const GUID_TOKEN_HEAD = 'd5a5e000-0000-4000-8000-';
+const GUID_TOKEN = /d5a5e000-0000-4000-8000-([0-9a-f]{12})/gi;
+
+/**
+ * Swap the `{{name}}` placeholders in `text` for import tokens. `names` is
+ * shared across a request's texts (a token is its name's index there);
+ * `isGuid` says whether a name stands for a record id.
+ */
+export function tokenizeImportText(
+  text: string,
+  names: string[],
+  opts: { json?: boolean; isGuid?: (name: string) => boolean } = {},
+): string {
+  if (!text.includes('{{')) return text;
+  const inString = opts.json ? stringRegions(text) : () => true;
+  return text.replace(PLACEHOLDER, (whole: string, name: string, offset: number) => {
+    let i = names.indexOf(name);
+    if (i < 0) i = names.push(name) - 1;
+    if (!inString(offset)) return `"${TOKEN_PREFIX}${i}q"`;
+    const keyed = text[offset - 1] === '(' && text[offset + whole.length] === ')';
+    if (keyed || opts.isGuid?.(name)) return GUID_TOKEN_HEAD + i.toString(16).padStart(12, '0');
+    return `${TOKEN_PREFIX}${i}x`;
+  });
+}
+
+/** Put back the placeholders `tokenizeImportText` swapped out, in every string of `value`. */
+export function untokenizeImport<T>(value: T, names: readonly string[]): T {
+  const text = (t: string): string =>
+    untokenize(t, names).replace(GUID_TOKEN, (whole, hex: string) => {
+      const name = names[parseInt(hex, 16)];
+      return name === undefined ? whole : `{{${name}}}`;
+    });
+  const walk = (v: unknown): unknown => {
+    if (typeof v === 'string') return text(v);
+    if (Array.isArray(v)) return v.map(walk);
+    if (isPlainObject(v)) {
+      const out: Record<string, unknown> = {};
+      for (const [k, item] of Object.entries(v)) out[k] = walk(item);
+      return out;
+    }
+    return v;
+  };
+  return walk(value) as T;
 }
 
 /**

@@ -25,7 +25,7 @@ import type { CsdlAction } from '../../metadata/actionsCsdl';
 import type { ExpandSpec } from '../../editors/ExpandEditor';
 import { newGroup, newItem, type BatchGroup } from '../batch/batchModel';
 import { parseBatchRequest } from '../batch/multipart';
-import { parseCurl, type CurlHeader } from './curlCommand';
+import { parseCurl, type CurlCommand, type CurlHeader } from './curlCommand';
 
 /** A header row to merge into the mode's header list. */
 export type ImportedHeader = CurlHeader;
@@ -273,6 +273,19 @@ function queryParams(query: string): Map<string, string> {
 
 /** Read a pasted curl command into the request it opens. */
 export async function importCurl(text: string, ctx: CurlImportContext): Promise<CurlImportResult> {
+  const p = parseCurl(text);
+  if (!p.ok) return { notes: [], warnings: [], errors: [p.error] };
+  return importCommand(p.command, ctx);
+}
+
+/**
+ * Read one request (method, URL, headers, body) into the request it opens:
+ * a parsed curl command, or a request from a collection file (#230).
+ */
+export async function importCommand(
+  cmd: CurlCommand,
+  ctx: CurlImportContext,
+): Promise<CurlImportResult> {
   const notes: string[] = [];
   const warnings: string[] = [];
   const errors: string[] = [];
@@ -282,9 +295,6 @@ export async function importCurl(text: string, ctx: CurlImportContext): Promise<
     errors: [...errors, message],
   });
 
-  const p = parseCurl(text);
-  if (!p.ok) return fail(p.error);
-  const cmd = p.command;
   notes.push(...cmd.notes);
   const method = cmd.method;
   if (!['GET', 'POST', 'PATCH', 'PUT', 'DELETE'].includes(method))
