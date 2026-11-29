@@ -75,7 +75,8 @@ import {
   type SerializedManageAttachmentState,
 } from '../state/savedRequests';
 import { UPLOAD_URL_VAR, type CollectionItem, type CollectionRequest } from './collectionFormats';
-import { tokenizeDeep, untokenize } from './variables';
+import { tokenizeDeep, untokenize, type VariableMap } from './variables';
+import type { CollectionVariable } from './collectionFormats';
 
 // Execute-time headers for a mode state (#244): one composer for Execute,
 // the Code tab and every export.
@@ -349,4 +350,33 @@ export async function loadTablesFor(entries: SavedRequest[]): Promise<void> {
 /** `https://<current org host>` — the `baseUrl` collection variable. */
 export function currentBaseUrl(): string {
   return `https://${ENV.host}`;
+}
+
+/**
+ * The variables an exported collection defines (#227): each name the
+ * converted entries use, in first-seen order, with the value of the first
+ * entry that has its own (PR 3), else this environment's. A secret keeps its
+ * flag; the collection writes it empty.
+ */
+export function collectionVariables(
+  entries: readonly SavedRequest[],
+  converted: readonly SavedConversion[],
+  env: VariableMap,
+): CollectionVariable[] {
+  const out = new Map<string, CollectionVariable>();
+  converted.forEach((c, i) => {
+    if (!c.ok) return;
+    for (const name of c.variables) {
+      if (out.has(name)) continue;
+      const own = entries[i]?.variables?.find((v) => v.name === name);
+      const e = env.get(name);
+      out.set(
+        name,
+        own
+          ? { name, value: own.value }
+          : { name, value: e?.value ?? '', ...(e?.secret ? { secret: true } : {}) },
+      );
+    }
+  });
+  return [...out.values()];
 }

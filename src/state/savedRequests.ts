@@ -32,6 +32,7 @@
 // of the request — it tracks "has the user edited since last execute".
 // We strip it on serialize and re-init it as `new Set()` on deserialize.
 
+import { normalizeRequestVariables } from '../engine/variables';
 import type {
   RetrieveMultipleState,
   RetrieveSingleState,
@@ -163,6 +164,11 @@ export interface SavedRequest {
   lastRunAt?: number;
   /** Entry shape version (SAVED_SCHEMA_VERSION); missing on pre-#105 entries = 1. */
   schemaVersion?: number;
+  /**
+   * The request's own `{{name}}` values (#227), used before the
+   * environment's. Never secret. Absent when it has none.
+   */
+  variables?: { name: string; value: string }[];
 }
 
 /**
@@ -883,9 +889,16 @@ export function parseSavedImport(text: string): {
     if (!isUsableEntry(e)) continue;
     const problem = importedEntryProblem(e);
     if (problem) problems.push(`"${e.name}": ${problem}`);
-    else entries.push(e);
+    else entries.push(withCleanVariables(e));
   }
   return { entries, invalid: raw.length - entries.length, problems };
+}
+
+/** An imported entry's request variables (#227), cleaned; none → the field dropped. */
+function withCleanVariables(e: SavedRequest): SavedRequest {
+  const { variables, ...rest } = e;
+  const clean = normalizeRequestVariables(variables);
+  return clean.length ? { ...rest, variables: clean } : rest;
 }
 
 // ── Hash + dirty detection ────────────────────────────────────────────

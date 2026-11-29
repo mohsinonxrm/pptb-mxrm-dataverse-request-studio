@@ -69,7 +69,12 @@ import {
   type CollectionFormat,
   impersonationVars,
 } from '../engine/collectionFormats';
-import { currentBaseUrl, loadTablesFor, savedToCollectionItem } from '../engine/savedToCollection';
+import {
+  collectionVariables,
+  currentBaseUrl,
+  loadTablesFor,
+  savedToCollectionItem,
+} from '../engine/savedToCollection';
 import {
   autoSuggestName,
   buildSavedExport,
@@ -175,12 +180,21 @@ export interface SaveButtonProps {
   /** If the user previously saved this request, the existing entry's id. Lets
    *  Save (no "As") overwrite that entry without prompting. */
   lastSavedId?: string;
+  /** The request's own `{{name}}` values (#227), saved with it. */
+  variables?: { name: string; value: string }[];
   /** Called after a successful save with the saved entry. The mode uses it to
    *  remember `lastSavedId` for subsequent overwrites + to refresh dirty state. */
   onSaved: (saved: SavedRequest) => void;
 }
 
-export function SaveButton({ state, modeId, dirty, lastSavedId, onSaved }: SaveButtonProps) {
+export function SaveButton({
+  state,
+  modeId,
+  dirty,
+  lastSavedId,
+  onSaved,
+  variables,
+}: SaveButtonProps) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
   const [confirmOverwrite, setConfirmOverwrite] = useState(false);
@@ -233,6 +247,7 @@ export function SaveButton({ state, modeId, dirty, lastSavedId, onSaved }: SaveB
       orgScope: getOrgScope(),
       state,
       savedAt: Date.now(),
+      ...(variables?.length ? { variables } : {}),
     };
     const r = save(entry, replaceId ? { replaceId } : undefined);
     if (!r.ok) {
@@ -826,13 +841,9 @@ function SavedLibraryTransfer({
         fmt,
         `drs-${scope}${allModes ? '' : `-${modeIdShort(modeId)}`}`,
       );
-      // The {{name}} variables the requests use (#227), with this
-      // environment's values; a secret's value stays empty.
-      const used = [...new Set(converted.flatMap((c) => (c.ok ? c.variables : [])))];
-      const variables = used.map((n) => {
-        const v = envVariables.get(n);
-        return { name: n, value: v?.value ?? '', ...(v?.secret ? { secret: true } : {}) };
-      });
+      // The {{name}} variables the requests use (#227): a request's own
+      // value first, else this environment's; a secret's value stays empty.
+      const variables = collectionVariables(visible, converted, envVariables);
       const text = buildCollection(fmt, { name, baseUrl: currentBaseUrl(), items, variables });
       const path = await saveFileSafe(fileName, text, JSON_FILTER);
       if (path || !isEmbedded()) {

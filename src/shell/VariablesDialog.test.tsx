@@ -5,10 +5,18 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 
-vi.mock('../host/activeOrg', () => ({ useActiveOrg: () => 'org1.crm.dynamics.com' }));
+vi.mock('../host/activeOrg', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../host/activeOrg')>()),
+  useActiveOrg: () => 'org1.crm.dynamics.com',
+}));
 
 import { VariablesDialog } from './VariablesDialog';
 import { VariablesProvider, VARIABLES_KEY } from '../host/requestVariables';
+import {
+  clearRequestVariables,
+  getRequestVariables,
+  setRequestVariables,
+} from '../state/requestScopedVariables';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -46,12 +54,12 @@ afterEach(() => {
   delete (window as unknown as { toolboxAPI?: unknown }).toolboxAPI;
 });
 
-async function open() {
+async function open(modeId?: string) {
   await act(async () => {
     root!.render(
       <FluentProvider theme={webLightTheme}>
         <VariablesProvider>
-          <VariablesDialog open onClose={onClose} />
+          <VariablesDialog open onClose={onClose} modeId={modeId} requestName="Update Record" />
         </VariablesProvider>
       </FluentProvider>,
     );
@@ -118,5 +126,43 @@ describe('VariablesDialog', () => {
     act(() => button('Cancel').click());
     expect(set).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalled();
+  });
+
+  describe('with a request open (#227 PR 3)', () => {
+    afterEach(() => clearRequestVariables());
+
+    it("shows the request's variables first, without a Secret switch", async () => {
+      setRequestVariables('update', [{ name: 'acct', value: 'mine' }]);
+      await open('update');
+      const req = document.body.querySelector('section[aria-label="This request"]')!;
+      const env = document.body.querySelector('section[aria-label="Environment"]')!;
+      expect(req.textContent).toContain('Saved with this Update Record request');
+      expect(
+        [...req.querySelectorAll<HTMLInputElement>('input[aria-label=Name]')].map((i) => i.value),
+      ).toEqual(['acct']);
+      expect(req.querySelector('input[aria-label=Secret]')).toBeNull();
+      expect(req.textContent).toContain("Used instead of the environment's value.");
+      expect(env.querySelectorAll('input[aria-label=Secret]')).toHaveLength(2);
+    });
+
+    it('saves both lists; the request list into the mode', async () => {
+      await open('update');
+      act(() => button('Add request variable').click());
+      type(inputs('Name')[0], 'city');
+      type(inputs('Value')[0], 'Seattle');
+      act(() => button('Save').click());
+      expect(getRequestVariables('update')).toEqual([{ name: 'city', value: 'Seattle' }]);
+      expect(set).toHaveBeenCalledTimes(1);
+    });
+
+    it('a repeated request name blocks Save; the same name in the environment does not', async () => {
+      await open('update');
+      act(() => button('Add request variable').click());
+      type(inputs('Name')[0], 'acct');
+      expect(button('Save').disabled).toBe(false);
+      act(() => button('Add request variable').click());
+      type(inputs('Name')[1], 'acct');
+      expect(button('Save').disabled).toBe(true);
+    });
   });
 });

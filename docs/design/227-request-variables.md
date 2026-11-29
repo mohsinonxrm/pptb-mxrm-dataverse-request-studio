@@ -89,6 +89,8 @@ state ──resolve(vars)──▶ resolved state ──buildX()──▶ URL ba
   - **In run history**, the URL is built with secrets left as `{{name}}`. The snapshot is already unresolved.
   - **Saving, the DRS JSON export and collection exports** carry the placeholder, never the value. That's the issue's acceptance criterion.
 
+**As built (PR 3):** while a request is edited, its variables live in a session store, one list per mode (`state/requestScopedVariables.ts`, dropped on a connection switch like the drafts), not in the mode state, so no mode changed. `useResolvedState` reads the mode from `ModeIdContext` and resolves with `mergeVariables(env, own)`. The header's Save writes the list onto the entry (`SavedRequest.variables`); loading an entry puts its list back (an entry without one clears it); a difference from the saved entry's list counts as unsaved. Import cleans the list (valid names, strings, never secret). An export defines a variable with the first entry's own value, else the environment's.
+
 ## 4. UI
 
 - **Variables dialog:** opened from the header's **…** menu and from a small `{x}` chip in the URL bar when the request uses variables. It's a table of name, value and Secret switch for the current environment, with add / delete and the org name in the title. Fluent 2: one primary button (**Done**), and a MessageBar for problems.
