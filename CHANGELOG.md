@@ -34,6 +34,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   environment's. Changing one marks the request as unsaved. They go into the
   saved-requests export, and a collection export defines a variable with the
   request's own value when it has one. They're never secret.
+- **Save a returned value as a variable** ([#227]). A write's result card has
+  **Save as variable** next to Copy ID, and the Headers tab has it for the
+  response's ETag (the `etag` header, or the row's `@odata.etag`). It asks for
+  a name, suggested from the table (`accountId`, `accountEtag`), and sets that
+  variable for the environment: a new one, or a new value for an existing one
+  (a secret stays secret). The next request can use it as `{{accountId}}`.
 - **C# SDK and PowerShell (Xrm) code** ([#232]). Two new Code tab formats
   write the request as Dataverse SDK calls instead of an HTTP call.
   **C# SDK** uses `ServiceClient`: a `QueryExpression` for a query (with

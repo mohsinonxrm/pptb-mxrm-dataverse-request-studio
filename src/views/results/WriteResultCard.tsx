@@ -20,6 +20,7 @@
 // Designed to render correctly for 200 / 201 / 204 success and also the
 // common 412 / 404 / 409 failure cases — same component, different copy.
 
+import { SaveAsVariableButton, suggestVariableName } from '../../shell/SaveAsVariableButton';
 import { Caption1, Badge, tokens, Button, Tooltip, mergeClasses } from '@fluentui/react-components';
 import {
   CheckmarkCircle20Filled,
@@ -321,6 +322,15 @@ export function WriteResultCard({ result, ctx }: WriteResultCardProps) {
                 Copy ID
               </Button>
             </Tooltip>
+            {/* Keep the id for the next request (#227 PR 4). Not after a
+                delete: the row is gone. */}
+            {!(ctx.operation === 'delete' && !ctx.clearedColumn) && (
+              <SaveAsVariableButton
+                value={resolvedId}
+                suggestedName={suggestVariableName(ctx.table || 'record', 'id')}
+                what="the record ID"
+              />
+            )}
             {/* URL / Open suppressed for Delete success — the URL 404s
                 immediately after delete. For single-property "clear" the
                 row survives, so we keep them. */}

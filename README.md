@@ -186,7 +186,9 @@ has C# / HTTP / Python / PPTB.
   or in run history, and shows as `{{name}}` in the URL bar and Code tab.
   Number, choice, yes/no and lookup values take a variable through the JSON
   body. A request can also have its own variables (**This request** in the
-  dialog), saved with it and used before the environment's.
+  dialog), saved with it and used before the environment's. **Save as
+  variable** on a result keeps a created record's id or a returned ETag for
+  the next request.
 - **Import a cURL command** — More actions → **Import cURL command…** opens a
   pasted `curl` command (a browser's Copy as cURL, or DRS's own cURL code) in
   the mode that sends it: Retrieve Multiple / Single, Create, Update, Upsert,

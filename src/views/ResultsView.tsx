@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState, type ReactNode } from 'react';
+import { SaveAsVariableButton, suggestVariableName } from '../shell/SaveAsVariableButton';
 import {
   TabList,
   Tab,
@@ -472,6 +473,7 @@ export function ResultsView({
             batchHeaders={result.batchHeaders}
             body={result.body}
             onUseEtag={onUseEtag}
+            table={table}
           />
         )}
       </div>
@@ -607,6 +609,7 @@ function HeadersPane({
   batchHeaders,
   body,
   onUseEtag,
+  table,
 }: {
   headers: Record<string, string>;
   status: number;
@@ -615,13 +618,15 @@ function HeadersPane({
   batchHeaders?: Record<string, string>;
   body?: unknown;
   onUseEtag?: (etag: string) => void;
+  /** For the suggested variable name (#227 PR 4). */
+  table?: string;
 }) {
   const s = useStudioStyles();
   const [usedEtag, setUsedEtag] = useState<string | null>(null);
   const lines = Object.entries(headers).filter(([, v]) => v !== '');
   const outer = Object.entries(batchHeaders ?? {}).filter(([, v]) => v !== '');
   const responseLine = status ? `HTTP/1.1 ${status} ${statusText}` : statusText;
-  const etag = onUseEtag ? responseEtag(headers, body) : null;
+  const etag = responseEtag(headers, body);
   const muted = { display: 'block', color: tokens.colorNeutralForeground3 } as const;
   return (
     <div
@@ -646,6 +651,24 @@ function HeadersPane({
       )}
       {lines.length > 0 && <HeaderLines lines={lines} />}
       {etag && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <Caption1 style={{ color: tokens.colorNeutralForeground2 }}>
+            ETag <code>{etag.etag}</code>
+            {etag.from === 'body' && (
+              <>
+                {' '}
+                (the row&apos;s <code>@odata.etag</code>)
+              </>
+            )}
+          </Caption1>
+          <SaveAsVariableButton
+            value={etag.etag}
+            suggestedName={suggestVariableName(table || 'record', 'etag')}
+            what="the ETag"
+          />
+        </div>
+      )}
+      {etag && onUseEtag && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <Button
             size="small"
