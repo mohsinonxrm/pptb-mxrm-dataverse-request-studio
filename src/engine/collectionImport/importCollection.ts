@@ -74,6 +74,11 @@ export interface CollectionImportEntry {
   warnings: string[];
   /** Placeholders it uses that the file gives no value for. */
   undefinedVariables: string[];
+  /**
+   * Worth a look before saving (it runs as another user, bypasses business
+   * logic, or its address was guessed): not picked until you pick it.
+   */
+  review?: boolean;
 }
 
 export interface CollectionImport {
@@ -82,8 +87,32 @@ export interface CollectionImport {
   notes: string[];
 }
 
-/** Never imported as a request's own variable: a credential. */
-const CREDENTIAL_VARIABLES = new Set(['accessToken']);
+/**
+ * Never imported as a request's own variable, which isn't secret: a name
+ * that looks like a credential. The environment's Variables, where it can be
+ * marked secret, has to define it.
+ */
+const CREDENTIAL_NAME = /token|secret|passw|pwd|api[_.-]?key|auth|cookie|credential/i;
+
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\x00-\x1f\x7f]/;
+
+/** Text DRS swaps placeholders for; a file that already has it can't be read back faithfully. */
+const TOKEN_LIKE = /zzdrsvar\d|d5a5e000-0000-4000-8000-/i;
+
+/** Headers that skip business logic. */
+const BYPASS_HEADERS = [
+  'mscrm.bypassbusinesslogicexecution',
+  'mscrm.bypassbusinesslogicexecutionstepids',
+  'mscrm.bypasscustompluginexecution',
+];
+
+/** A header line in a $batch body: `Name: value` at a line start. */
+const headerLine = (text: string, name: string) =>
+  text.split(/\r?\n/).some((l) => l.trim().toLowerCase().startsWith(`${name}:`));
+
+/** Longest variable value `expand` builds: a value that refers to itself grows fast. */
+const MAX_EXPANDED = 4096;
 
 const LEADING_VAR = /^\{\{\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}(.*)$/s;
 
@@ -166,22 +195,34 @@ export async function importCollection(
   file: CollectionFile,
   ctx: CurlImportContext,
 ): Promise<CollectionImport> {
-  const values = new Map(file.variables.map((v) => [v.name, v.value]));
+  const notes = [...file.notes];
+  // A value with a line break or control character could change what a
+  // request sends once it's resolved (a header, a $batch request line).
+  const unsafe = file.variables.filter((v) => CONTROL.test(v.value)).map((v) => v.name);
+  if (unsafe.length) {
+    notes.push(
+      `Left out the value of ${unsafe.map((n) => `{{${n}}}`).join(', ')}: it has a line break or control character.`,
+    );
+  }
+  const values = new Map(
+    file.variables.filter((v) => !unsafe.includes(v.name)).map((v) => [v.name, v.value]),
+  );
   const hosts = new Set<string>();
 
   // A variable's value with the variables it refers to filled in
   // (`{{url}}/api/data/v{{version}}/`), a few levels deep.
   const expand = (value: string): string => {
     let v = value;
-    for (let i = 0; i < 4 && v.includes('{{'); i++) {
+    for (let i = 0; i < 4 && v.includes('{{') && v.length <= MAX_EXPANDED; i++) {
       v = v.replace(/\{\{\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}/g, (w, n: string) =>
         values.get(n) ? values.get(n)! : w,
       );
     }
-    return v.trim();
+    return v.length > MAX_EXPANDED ? '' : v.trim();
   };
+  // A key or query follows the base as it is: `{{accounts}}(<id>)`, `{{set}}?$top=1`.
   const join = (base: string, rest: string) =>
-    base.replace(/\/+$/, '') + (rest && !rest.startsWith('/') ? `/${rest}` : rest);
+    base.replace(/\/+$/, '') + (rest && !/^[/(?]/.test(rest) ? `/${rest}` : rest);
 
   // A URL starting with a variable (`{{baseUrl}}/api/…`, `{{webapiurl}}accounts`):
   // its value is the environment's address, which isn't imported. Without a
@@ -192,14 +233,14 @@ export async function importCollection(
     if (!m) return { url };
     const [, name, rest] = m;
     const value = expand(values.get(name) ?? '');
-    const abs = /^https?:\/\/([^/?#{}]+)([^?#]*)/i.exec(value);
+    const abs = /^https?:\/\/([^/?#{}]+)([^#]*)/i.exec(value);
     if (abs) {
       hosts.add(abs[1].toLowerCase());
       return { url: join(abs[2], rest) };
     }
     const api = /\/api\/data\/v9\.\d+\/?/i.exec(value);
     if (api) return { url: join(api[0], rest) };
-    if (/^\/api\/data\//i.test(rest)) return { url: rest };
+    if (/^\/?api\/data\//i.test(rest)) return { url: rest.startsWith('/') ? rest : `/${rest}` };
     return {
       url: join('/api/data/v9.2', rest),
       warning: `Read {{${name}}} as the Web API address (…/api/data/v9.2/): the file doesn't give its value.`,
@@ -222,10 +263,32 @@ export async function importCollection(
       skip(`${r.problem.charAt(0).toUpperCase()}${r.problem.slice(1)}.`);
       continue;
     }
+    const texts = [r.url, r.body ?? '', ...r.headers.flatMap((h) => [h.name, h.value])];
+    if (texts.some((t) => TOKEN_LIKE.test(t))) {
+      skip(
+        "It has text DRS uses for placeholders while importing (zzdrsvar…), so it can't be read back as written.",
+      );
+      continue;
+    }
     const rel = relativeUrl(r.url);
 
+    // What the list should point out before you save it.
+    const review: string[] = [];
+    if (rel.warning) review.push(rel.warning);
+    const names = new Set(r.headers.map((h) => h.name.trim().toLowerCase()));
+    const has = (name: string) => names.has(name) || headerLine(r.body ?? '', name);
+    const callers = ['mscrmcallerid', 'callerobjectid'].filter(has);
+    if (callers.length) review.push('It runs as another user (an impersonation header is set).');
+    if (BYPASS_HEADERS.some(has))
+      review.push('It bypasses business logic (a bypass header is set).');
+    for (const m of rel.url.matchAll(/\(\{\{\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}\)/g)) {
+      const v = values.get(m[1]);
+      if (v && !isRecordGuid(v.trim().replace(/^\{|\}$/g, '')))
+        review.push(`{{${m[1]}}} is a record id, but its value in the file isn't a GUID.`);
+    }
+
     // Swap placeholders for tokens the reader accepts; put them back after.
-    const names: string[] = [];
+    const tokens: string[] = [];
     const isGuid = (n: string) =>
       isRecordGuid(
         values
@@ -233,35 +296,34 @@ export async function importCollection(
           ?.trim()
           .replace(/^\{|\}$/g, ''),
       );
-    const url = tokenizeImportText(rel.url, names, { isGuid });
+    const url = tokenizeImportText(rel.url, tokens, { isGuid });
     const headers = r.headers.map((h) => ({
       name: h.name,
-      value: tokenizeImportText(h.value, names, { isGuid }),
+      value: tokenizeImportText(h.value, tokens, { isGuid }),
     }));
     const body =
       r.body === undefined
         ? undefined
-        : tokenizeImportText(r.body, names, { json: looksLikeJson(r.body), isGuid });
-    const back = (text: string) => untokenizeImport(text, names);
+        : tokenizeImportText(r.body, tokens, { json: looksLikeJson(r.body), isGuid });
+    const back = (text: string) => untokenizeImport(text, tokens);
 
     const result = await importCommand({ method: r.method, url, headers, body, notes: [] }, ctx);
     const shown = {
       path: result.path ? back(result.path) : base.path,
       notes: result.notes.map(back),
-      warnings: [...(rel.warning ? [rel.warning] : []), ...result.warnings.map(back)],
+      warnings: [...review, ...result.warnings.map(back)],
     };
     if (result.errors.length || !result.request) {
       skip(result.errors.map(back).join(' ') || "Can't be imported.", shown);
       continue;
     }
     const { modeId, state: tokenState } = savedStateFor(result.request);
-    const state = untokenizeImport(tokenState, names);
+    const state = untokenizeImport(tokenState, tokens);
 
     const used = placeholdersIn(JSON.stringify(state));
-    const own = used
-      .filter((n) => !CREDENTIAL_VARIABLES.has(n) && values.get(n))
-      .map((n) => ({ name: n, value: values.get(n)! }));
-    const undefinedVariables = used.filter((n) => !values.get(n));
+    const owns = (n: string) => !!values.get(n) && !CREDENTIAL_NAME.test(n);
+    const own = used.filter(owns).map((n) => ({ name: n, value: values.get(n)! }));
+    const undefinedVariables = used.filter((n) => !owns(n));
     const saved = { modeId, state, ...(own.length ? { variables: own } : {}) };
 
     // The library's own check on entries from outside it (#221).
@@ -282,10 +344,10 @@ export async function importCollection(
       importModeId: result.request.modeId,
       saved,
       undefinedVariables,
+      ...(review.length ? { review: true } : {}),
     });
   }
 
-  const notes = [...file.notes];
   const elsewhere = [...hosts].filter((h) => h !== ctx.host.toLowerCase());
   if (elsewhere.length && ctx.host) {
     notes.push(

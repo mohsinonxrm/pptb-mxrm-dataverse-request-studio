@@ -131,12 +131,20 @@ function stringRegions(text: string): (offset: number) => boolean {
     }
   }
   if (inString) ends.push(text.length);
+  // The last string starting before `offset`, by binary search: a body with
+  // many placeholders stays linear-ish (an imported file can be large, #230).
   return (offset) => {
-    for (let k = 0; k < starts.length; k++) {
-      if (offset > starts[k] && offset < ends[k]) return true;
-      if (starts[k] > offset) return false;
+    let lo = 0;
+    let hi = starts.length - 1;
+    let k = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (starts[mid] < offset) {
+        k = mid;
+        lo = mid + 1;
+      } else hi = mid - 1;
     }
-    return false;
+    return k >= 0 && offset < ends[k];
   };
 }
 

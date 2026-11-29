@@ -181,13 +181,23 @@ function readPostman(doc: Json): CollectionFile {
       const r = typeof req === 'string' ? { url: req } : isObject(req) ? req : null;
       if (!r) continue;
       const body = postmanBody(r.body);
+      const url = postmanUrl(r.url).trim();
+      const headers = postmanHeaders(r.header);
+      const dynamic = [url, body.body ?? '', ...headers.map((h) => h.value)].some((t) =>
+        /\{\{\s*\$/.test(t),
+      );
       requests.push({
         folders,
         name: cleanName(it.name, 'Request'),
         method: (str(r.method) || 'GET').toUpperCase(),
-        url: postmanUrl(r.url).trim(),
-        headers: postmanHeaders(r.header),
+        url,
+        headers,
         ...body,
+        ...(dynamic && !body.problem
+          ? {
+              problem: 'it uses a Postman dynamic variable ({{$…}}), made up when Postman sends it',
+            }
+          : {}),
       });
     }
   };
@@ -198,7 +208,7 @@ function readPostman(doc: Json): CollectionFile {
     variables: cleanVariables(
       list(doc.variable)
         .filter((v): v is Json => isObject(v) && !v.disabled)
-        .map((v) => [v.key, v.value]),
+        .map((v) => [v.key ?? v.id, v.type === 'secret' ? '' : v.value]),
     ),
     requests,
     notes: [],
@@ -275,9 +285,9 @@ function readInsomnia(doc: Json): CollectionFile {
         url,
         headers,
         ...(typeof body.text === 'string' && body.text ? { body: plainRefs(body.text) } : {}),
-        ...(formBody || /form-data|x-www-form-urlencoded|octet-stream/i.test(mime)
+        ...(formBody || /form-data|x-www-form-urlencoded|octet-stream|graphql/i.test(mime)
           ? { problem: `it sends a ${mime || 'form'} body, not JSON` }
-          : /\{%/.test(str(r.url) + str(body.text))
+          : /\{%/.test(JSON.stringify([r.url, r.headers, r.parameters, body.text]))
             ? { problem: 'it uses an Insomnia template tag ({% … %})' }
             : {}),
       };
@@ -346,12 +356,13 @@ function readBruno(doc: Json): CollectionFile {
 
   const notes: string[] = [];
   const envs = list(doc.environments).filter(isObject);
+  const env = envs.find((e) => e.uid && e.uid === doc.activeEnvironmentUid) ?? envs[0];
   if (envs.length > 1) {
     notes.push(
-      `Used the "${cleanName(envs[0].name, 'first')}" environment's variables; the file has ${envs.length}.`,
+      `Used the "${cleanName(env.name, 'first')}" environment's variables; the file has ${envs.length}.`,
     );
   }
-  const envVars = list(envs[0]?.variables)
+  const envVars = list(env?.variables)
     .filter((v): v is Json => isObject(v) && v.enabled !== false)
     .map((v): [unknown, unknown] => [v.name, v.secret ? '' : v.value]);
   return {

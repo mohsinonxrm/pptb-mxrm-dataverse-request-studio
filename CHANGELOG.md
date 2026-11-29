@@ -53,7 +53,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   saved as the request's own variable; the dialog names those it doesn't
   give. A collection DRS exported imports back to the same requests. Folders
   become a `Folder / Request` name, and a name already in the library gets a
-  `(2)` suffix.
+  `(2)` suffix. A request that runs as another user, bypasses business logic
+  or needed its address guessed is pointed out and isn't picked until you
+  pick it. A variable value with a line break isn't imported, and neither is
+  a secret, or a value whose name looks like a credential.
 - **C# SDK and PowerShell (Xrm) code** ([#232]). Two new Code tab formats
   write the request as Dataverse SDK calls instead of an HTTP call.
   **C# SDK** uses `ServiceClient`: a `QueryExpression` for a query (with
@@ -107,6 +110,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 🐛 Fixed
 
+- **A variable can't add a request to a `$batch`** ([#227]). A request URL
+  whose variable's value had a line break went into the batch as is, so the
+  value could start another request. Batch now refuses a URL with a line
+  break or control character.
 - **A saved request with a `{{name}}` record id can be imported** ([#227]).
   The saved-requests import refused it as "isn't a GUID"; the value is
   checked when the request runs, as for one you saved here.

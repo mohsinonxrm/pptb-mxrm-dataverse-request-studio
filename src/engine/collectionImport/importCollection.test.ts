@@ -302,3 +302,127 @@ describe('importCollection', () => {
     expect(s.state).toMatchObject({ actionName: 'new_Ping', category: 'custom-api' });
   });
 });
+
+describe('an untrusted file', () => {
+  const API = 'https://contoso.crm.dynamics.com/api/data/v9.2';
+
+  it("leaves out a variable value with a line break, so it can't reach a request line", async () => {
+    const r = await importCollection(
+      file({
+        variables: [{ name: 'p', value: 'accounts HTTP/1.1\r\n\r\nDELETE accounts(x)' }],
+        requests: [req(`${API}/accounts?$filter=name eq '{{p}}'`)],
+      }),
+      ctx,
+    );
+    expect(r.notes[0]).toContain('Left out the value of {{p}}');
+    expect(r.entries[0].saved?.variables).toBeUndefined();
+    expect(r.entries[0].undefinedVariables).toEqual(['p']);
+  });
+
+  it('points out impersonation and bypass headers, and leaves the row to review', async () => {
+    const r = await importCollection(
+      file({
+        requests: [
+          req(`${API}/accounts`, {
+            method: 'POST',
+            body: '{"name":"x"}',
+            headers: [
+              { name: 'CallerObjectId', value: '00000000-0000-0000-0000-000000000002' },
+              { name: 'MSCRM.BypassBusinessLogicExecution', value: 'CustomSync,CustomAsync' },
+            ],
+          }),
+          req(`${API}/accounts`),
+        ],
+      }),
+      ctx,
+    );
+    expect(r.entries[0].review).toBe(true);
+    expect(r.entries[0].warnings.join(' ')).toContain('runs as another user');
+    expect(r.entries[0].warnings.join(' ')).toContain('bypasses business logic');
+    expect(r.entries[1].review).toBeUndefined();
+  });
+
+  it("doesn't keep a credential-like value as the request's own variable", async () => {
+    const r = await importCollection(
+      file({
+        variables: [{ name: 'apiKey', value: 's3cr3t' }],
+        requests: [
+          req(`${API}/accounts`, { headers: [{ name: 'X-Api-Key', value: '{{apiKey}}' }] }),
+        ],
+      }),
+      ctx,
+    );
+    expect(JSON.stringify(r.entries[0].saved)).not.toContain('s3cr3t');
+    expect(r.entries[0].undefinedVariables).toEqual(['apiKey']);
+  });
+
+  it('skips a request that already has the import tokens in it', async () => {
+    const r = await importCollection(
+      file({
+        variables: [{ name: 'q', value: 'x' }],
+        requests: [
+          req(`${API}/accounts?$filter=name eq '{{q}}'`, {
+            headers: [{ name: 'X-Note', value: 'zzdrsvar0x' }],
+          }),
+        ],
+      }),
+      ctx,
+    );
+    expect(r.entries[0].skipped).toContain('zzdrsvar');
+  });
+
+  it("flags a record-id variable whose value isn't a GUID", async () => {
+    const r = await importCollection(
+      file({
+        variables: [{ name: 'acct', value: "accountnumber='A1')/x(" }],
+        requests: [req(`${API}/accounts({{acct}})`, { method: 'DELETE' })],
+      }),
+      ctx,
+    );
+    expect(r.entries[0].review).toBe(true);
+    expect(r.entries[0].warnings[0]).toContain(
+      "{{acct}} is a record id, but its value in the file isn't a GUID",
+    );
+  });
+
+  it('joins a base variable with a key, a missing slash, or a query', async () => {
+    const r = await importCollection(
+      file({
+        variables: [
+          { name: 'accts', value: `${API}/accounts` },
+          { name: 'top1', value: `${API}/accounts?$top=1` },
+        ],
+        requests: [
+          req(`{{accts}}(${ID})`),
+          req('{{url}}api/data/v9.2/contacts'),
+          req('{{top1}}'),
+          req('{{host}}/contacts'),
+        ],
+      }),
+      ctx,
+    );
+    expect(r.entries.map((e) => e.saved?.modeId)).toEqual([
+      'retrieve-single',
+      'retrieve-multiple',
+      'retrieve-multiple',
+      'retrieve-multiple',
+    ]);
+    expect((r.entries[2].saved!.state as { top: number }).top).toBe(1);
+    expect(r.entries[1].review).toBeUndefined();
+    // A guessed address is worth a look before saving.
+    expect(r.entries[3].review).toBe(true);
+  });
+
+  it('a value that refers to itself stops growing', async () => {
+    const t = Date.now();
+    const r = await importCollection(
+      file({
+        variables: [{ name: 'a', value: Array(30).fill('{{a}}').join('') }],
+        requests: [req('{{a}}/api/data/v9.2/accounts')],
+      }),
+      ctx,
+    );
+    expect(Date.now() - t).toBeLessThan(2000);
+    expect(r.entries[0].saved?.modeId).toBe('retrieve-multiple');
+  });
+});

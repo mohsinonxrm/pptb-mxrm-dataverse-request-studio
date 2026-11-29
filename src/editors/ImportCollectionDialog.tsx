@@ -110,12 +110,14 @@ export function ImportCollectionDialog({
   const s = useStyles();
   const { saved, importEntries } = useSavedRequests();
   const { map: envVariables } = useVariables();
-  const { allEntities: entities } = useScopedEntities();
+  const { allEntities: entities, allLoading } = useScopedEntities();
   // Read through a ref: the list's identity can change on any render, and
   // the file is read again only once the tables first arrive.
   const entitiesRef = useRef(entities);
   entitiesRef.current = entities;
-  const tablesLoaded = entities.length > 0;
+  // Read once the tables are in: until then every request would be
+  // "no table named …".
+  const waitForTables = allLoading && entities.length === 0;
   const [file, setFile] = useState<CollectionFile | null>(null);
   const [result, setResult] = useState<CollectionImport | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -134,7 +136,7 @@ export function ImportCollectionDialog({
     setError(null);
     setSaveError(null);
     setPicked(new Set());
-    if (text == null) return;
+    if (text == null || waitForTables) return;
     let f: CollectionFile;
     try {
       f = readCollectionFile(text);
@@ -157,7 +159,7 @@ export function ImportCollectionDialog({
         setPicked(
           new Set(
             r.entries
-              .filter((e) => e.saved && !takenNames.has(e.name.toLowerCase()))
+              .filter((e) => e.saved && !e.review && !takenNames.has(e.name.toLowerCase()))
               .map((e) => e.index),
           ),
         );
@@ -169,7 +171,7 @@ export function ImportCollectionDialog({
     // Read once per file (and again once the tables load): the library
     // changing underneath doesn't re-read it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text, tablesLoaded]);
+  }, [text, waitForTables]);
 
   const importable = useMemo(() => result?.entries.filter((e) => e.saved) ?? [], [result]);
   const chosen = importable.filter((e) => picked.has(e.index));

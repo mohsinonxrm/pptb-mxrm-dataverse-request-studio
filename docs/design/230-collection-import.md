@@ -35,6 +35,24 @@ and #227 (request variables).
   - A name already in the library gets `(n)`; those rows start unpicked.
   - The library's 200-request limit is checked before anything is saved.
 
+## Untrusted files
+
+An independent review before the PR (a crafted file trying to send something other than what the dialog shows) led to these:
+
+- **Control characters.** A file variable whose value has a line break or control character isn't imported, and the file gets a note. A resolved `$batch` request URL with one is refused in `itemToWire`. Before this, a variable could add a request to a batch; that was possible since #227, and an imported file made it easy to miss.
+- **Rows to review.** A request that sets an impersonation header (`MSCRMCallerID`, `CallerObjectId`) or a bypass header, or whose address was guessed, or whose record-id variable has a non-GUID value says so in orange. Those rows start unpicked.
+- **Credentials.** A Postman `secret` variable's value isn't read. A variable whose name looks like a credential (token, secret, password, API key, auth, cookie) isn't kept as a request variable, because those are never secret; it's listed to define in Variables.
+- **Size.**
+  - Nested variable expansion stops at 4,096 characters.
+  - The JSON string scan answers by binary search, so a large body with many placeholders stays fast.
+- **Token collisions.** A request that already contains the import tokens' text is skipped rather than read back wrong.
+- **Format details.**
+  - Postman v2.0's `id` variable names are read.
+  - A Postman dynamic variable (`{{$guid}}`) or an Insomnia template tag in any field makes the request skipped.
+  - An Insomnia GraphQL body is skipped.
+  - Bruno uses the file's active environment.
+- **Tables.** The dialog waits for the table list before reading, so requests aren't reported as unknown tables while it loads.
+
 ## Round trip
 
 `importCollection.test.ts` exports a library to each format, imports it back, and checks that the re-imported requests export to the same method, path, headers and body. Variables are kept and a secret is left out.

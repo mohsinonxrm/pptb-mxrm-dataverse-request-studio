@@ -241,3 +241,65 @@ describe('Bruno', () => {
     expect(f.notes[0]).toContain('"Dev"');
   });
 });
+
+describe('format details (#230 review)', () => {
+  it("Postman: v2.0 `id` names, a secret's value left out, dynamic variables refused", () => {
+    const f = read({
+      info: { schema: POSTMAN },
+      variable: [
+        { id: 'old', value: 'v' },
+        { key: 'tok', value: 's3cr3t', type: 'secret' },
+      ],
+      item: [{ name: 'D', request: { url: 'https://x/api/data/v9.2/accounts({{$guid}})' } }],
+    });
+    expect(f.variables).toEqual([
+      { name: 'old', value: 'v' },
+      { name: 'tok', value: '' },
+    ]);
+    expect(f.requests[0].problem).toContain('dynamic variable');
+  });
+
+  it('Insomnia: a template tag in a header, and a GraphQL body', () => {
+    const f = read({
+      _type: 'export',
+      __export_format: 4,
+      resources: [
+        { _id: 'wrk', _type: 'workspace', parentId: null, name: 'W' },
+        {
+          _id: 'r1',
+          _type: 'request',
+          parentId: 'wrk',
+          name: 'Tag',
+          url: 'https://x/api/data/v9.2/accounts',
+          headers: [{ name: 'X-Id', value: "{% uuid 'v4' %}" }],
+        },
+        {
+          _id: 'r2',
+          _type: 'request',
+          parentId: 'wrk',
+          name: 'Gql',
+          method: 'POST',
+          url: 'https://x/api/data/v9.2/accounts',
+          body: { mimeType: 'application/graphql', text: '{"query":"{ a }"}' },
+        },
+      ],
+    });
+    expect(f.requests[0].problem).toContain('template tag');
+    expect(f.requests[1].problem).toContain('application/graphql');
+  });
+
+  it("Bruno: the file's active environment", () => {
+    const f = read({
+      name: 'B',
+      items: [],
+      brunoConfig: {},
+      activeEnvironmentUid: 'e2',
+      environments: [
+        { uid: 'e1', name: 'Dev', variables: [{ name: 'x', value: '1', enabled: true }] },
+        { uid: 'e2', name: 'Test', variables: [{ name: 'x', value: '2', enabled: true }] },
+      ],
+    });
+    expect(f.variables).toEqual([{ name: 'x', value: '2' }]);
+    expect(f.notes[0]).toContain('"Test"');
+  });
+});
