@@ -221,6 +221,7 @@ export function UpsertMode({ themeMode }: { themeMode: ThemeMode }) {
     setTab('results');
     setRecents(
       addRun({
+        body: res.body,
         snapshot: currentSerialized,
         modeId: 'upsert',
         url: built.relativeUrl,

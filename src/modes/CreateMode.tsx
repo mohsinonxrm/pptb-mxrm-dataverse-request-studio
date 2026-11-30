@@ -212,6 +212,7 @@ export function CreateMode({ themeMode }: { themeMode: ThemeMode }) {
     setTab('results');
     setRecents(
       addRun({
+        body: res.body,
         snapshot: currentSerialized,
         modeId: 'create',
         url: built.relativeUrl,

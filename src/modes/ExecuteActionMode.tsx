@@ -298,6 +298,7 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
     setTab('results');
     setRecents(
       addRun({
+        body: res.body,
         snapshot: currentSerialized,
         modeId: config.registryId,
         url: built.relativeUrl,

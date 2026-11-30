@@ -71,6 +71,7 @@ import {
   type SavedRequest,
   type SerializedRetrieveMultipleState,
   recentRunAsSavedEntry,
+  getOrgScope,
 } from '../state/savedRequests';
 import { useModeDraft, useStashModeDraft } from '../state/modeDrafts';
 import { usePublishSaveContext } from '../state/SaveContext';
@@ -91,6 +92,7 @@ import {
   type PagingStatus,
 } from '../views/results/pagedResults';
 import { addRun, useRecentRuns } from '../state/runHistory';
+import { putRunBody } from '../state/runBodies';
 import { useImportedRequest } from '../state/modeHandoff';
 import { useResolvedState } from '../host/requestVariables';
 import { importRetrieveMultiple } from '../engine/curlImport/applyImport';
@@ -359,6 +361,8 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
   // keeps that entry's row count in step with the grid (#211).
   const rowCountRef = useRef(0);
   const runRecentIdRef = useRef<string | null>(null);
+  // The environment the run was recorded in: its body stays there (#231).
+  const runScopeRef = useRef(getOrgScope());
 
   const startRun = () => {
     runIdRef.current += 1;
@@ -387,6 +391,7 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
   const onExecute = async (keepRemovedFilter?: unknown) => {
     if (keepRemovedFilter !== true) setRemovedFilter(null);
     const run = startRun();
+    const scope = getOrgScope();
     setLoading(true);
     setRunUrl(built.relativeUrl);
     runPageSizeRef.current = sent.prefer.maxpagesize;
@@ -403,9 +408,11 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
     setTab('results');
     const recentId = `r-${Date.now()}`;
     runRecentIdRef.current = recentId;
+    runScopeRef.current = scope;
     rowCountRef.current = topLevelRowCount(res.body) ?? 0;
     setRecents(
       addRun({
+        body: res.body,
         id: recentId,
         snapshot: currentSerialized,
         modeId: 'retrieve-multiple',
@@ -470,6 +477,11 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
     const summary = `${n.toLocaleString()} rows · ${batch.nextLink ? 'more available' : 'all pages'}`;
     if (id) setRecents((rs) => rs.map((x) => (x.id === id ? { ...x, rowCount: n, summary } : x)));
   };
+  // So does the body kept to compare runs (#231): every loaded page.
+  useEffect(() => {
+    const id = runRecentIdRef.current;
+    if (id && result) putRunBody('retrieve-multiple', id, result.body, runScopeRef.current);
+  }, [result]);
 
   const describePageError = (more: ExecResult) => {
     const msg = (more.body as { error?: { message?: string } } | null)?.error?.message;

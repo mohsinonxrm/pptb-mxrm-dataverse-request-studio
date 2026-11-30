@@ -475,6 +475,7 @@ export function PredefinedQueryMode({ themeMode }: { themeMode: ThemeMode }) {
     setTab('results');
     setRecents(
       addRun({
+        body: res.body,
         snapshot: currentSerialized,
         modeId: 'predefined-query',
         url: built.relativeUrl,
