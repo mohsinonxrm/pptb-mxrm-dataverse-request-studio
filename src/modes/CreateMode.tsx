@@ -544,6 +544,10 @@ export function CreateMode({ themeMode }: { themeMode: ThemeMode }) {
           disabledReason={disabledReason}
           loading={loading}
           onExecute={onExecute}
+          // Run on both connections (#231): the same request, to a chosen connection.
+          runOnBoth={(t) =>
+            runtime.create(sent, headerItemsToObject(composeHeaderItems(sent), null), t)
+          }
           advisories={advisories}
           onAdvisoryFocus={setActivePath}
           variables={vars}

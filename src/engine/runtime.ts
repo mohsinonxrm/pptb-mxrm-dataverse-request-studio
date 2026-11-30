@@ -54,6 +54,7 @@ import type {
   ManageAttachmentState,
 } from '../state/binaryState';
 import { invalidateLookupRecords } from '../host/useLookupRecords';
+import type { ConnectionTarget } from '../host/pptbBridge';
 
 // Writes go through `afterWrite`, which drops cached record-picker searches
 // once the request settles, so pickers re-query instead of showing a
@@ -83,10 +84,17 @@ const ownTable = (s: { table: string }) => s.table;
 export const runtime = neverThrow({
   // Reads, relate and Execute Function: the mode's composed headers; the
   // executor sends an allow-list of them (#109).
-  retrieveMultiple: (s: RetrieveMultipleState, headers?: Record<string, string>) =>
-    liveRetrieveMultiple(s, headers),
-  retrieveSingle: (s: RetrieveSingleState, headers?: Record<string, string>) =>
-    liveRetrieveSingle(s, headers),
+  // `target` (#231): the second connection, for Run on both connections.
+  retrieveMultiple: (
+    s: RetrieveMultipleState,
+    headers?: Record<string, string>,
+    target?: ConnectionTarget,
+  ) => liveRetrieveMultiple(s, headers, target),
+  retrieveSingle: (
+    s: RetrieveSingleState,
+    headers?: Record<string, string>,
+    target?: ConnectionTarget,
+  ) => liveRetrieveSingle(s, headers, target),
   nextLink: (s: RetrieveNextLinkState, headers?: Record<string, string>) =>
     liveNextLink(s, headers),
   absoluteUrl: (
@@ -95,10 +103,14 @@ export const runtime = neverThrow({
     headers?: Record<string, string>,
     trackChanges?: boolean,
   ) => liveAbsoluteUrl(url, maxpagesize, headers, trackChanges),
-  predefined: (s: PredefinedQueryState, headers?: Record<string, string>) =>
-    livePredefined(s, headers),
+  predefined: (
+    s: PredefinedQueryState,
+    headers?: Record<string, string>,
+    target?: ConnectionTarget,
+  ) => livePredefined(s, headers, target),
   create: afterWrite(
-    (s: CreateState, headers?: Record<string, string>) => liveCreate(s, headers),
+    (s: CreateState, headers?: Record<string, string>, target?: ConnectionTarget) =>
+      liveCreate(s, headers, target),
     everyTable,
   ),
   update: afterWrite(
@@ -126,13 +138,19 @@ export const runtime = neverThrow({
     ownTable,
   ),
   action: afterWrite(
-    (s: ExecuteActionState, headers?: Record<string, string>) => liveAction(s, headers),
+    (s: ExecuteActionState, headers?: Record<string, string>, target?: ConnectionTarget) =>
+      liveAction(s, headers, target),
     everyTable,
   ),
   // Functions are side-effect free by definition — nothing to invalidate.
-  function: (s: ExecuteFunctionState, headers?: Record<string, string>) => liveFunction(s, headers),
+  function: (
+    s: ExecuteFunctionState,
+    headers?: Record<string, string>,
+    target?: ConnectionTarget,
+  ) => liveFunction(s, headers, target),
   workflow: afterWrite(
-    (s: ExecuteWorkflowState, headers?: Record<string, string>) => liveWorkflow(s, headers),
+    (s: ExecuteWorkflowState, headers?: Record<string, string>, target?: ConnectionTarget) =>
+      liveWorkflow(s, headers, target),
     everyTable,
   ),
   manageFile: (s: ManageFileState) => liveManageFile(s),

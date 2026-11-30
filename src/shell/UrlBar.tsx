@@ -24,6 +24,7 @@ import { confirmWrite } from './confirmWrite';
 import { notify } from './dialogs';
 import { copyText } from './copy';
 import { useOpenAdvisoryNode } from './builderNav';
+import { RunOnBoth, type SendTo } from './compare/RunOnBoth';
 
 export interface UrlBarProps {
   method: HttpMethod;
@@ -74,6 +75,13 @@ export interface UrlBarProps {
    * blocks Execute.
    */
   variables?: VariableUse;
+  /**
+   * Run on both connections (#231): sends the request to one connection.
+   * Given, and with a second connection picked in ToolBox, a "Run on both"
+   * button sits beside Execute. A write (`writeConfirm` set) always asks
+   * first, naming both environments.
+   */
+  runOnBoth?: SendTo;
 }
 
 export function UrlBar({
@@ -87,6 +95,7 @@ export function UrlBar({
   bytes,
   writeConfirm,
   variables,
+  runOnBoth,
   disabledReason: modeDisabledReason,
   advisories: modeAdvisories,
 }: UrlBarProps) {
@@ -143,12 +152,15 @@ export function UrlBar({
   // so a throw here is a bug in the mode's own code; log it rather than
   // leave an unhandled rejection.
   const busyRef = useRef(false);
+  // Run on both is sending (#231): Execute (and Ctrl+Enter) waits for it.
+  const [bothBusy, setBothBusy] = useState(false);
   // The latest props, read when Execute runs and again after the write
   // confirmation closes: the request can change, or become invalid, while the
   // dialog is open. Reading them through a ref also keeps `execute` (and the
   // Ctrl+Enter listener) from being rebuilt on every render, since modes pass
   // a new `writeConfirm` object each time.
   const latest = useRef({
+    bothBusy,
     loading,
     disabledReason,
     writeConfirm,
@@ -157,6 +169,7 @@ export function UrlBar({
     executeVerb,
   });
   latest.current = {
+    bothBusy,
     loading,
     disabledReason,
     writeConfirm,
@@ -173,7 +186,7 @@ export function UrlBar({
   }, []);
   const execute = useCallback(() => {
     const now = latest.current;
-    if (busyRef.current || now.loading || now.disabledReason) return;
+    if (busyRef.current || now.bothBusy || now.loading || now.disabledReason) return;
     busyRef.current = true;
     // Writes ask first (#241). The session is read now, not at render, so the
     // confirmation names the connection the request will actually use. The
@@ -286,6 +299,18 @@ export function UrlBar({
           }
         />
       )}
+      {runOnBoth && (
+        <RunOnBoth
+          send={runOnBoth}
+          disabledReason={disabledReason}
+          loading={loading}
+          method={method}
+          writeConfirm={writeConfirm}
+          verb={executeVerb}
+          productionSafeMode={productionSafeMode}
+          onBusyChange={setBothBusy}
+        />
+      )}
       {/* A blocked Execute stays focusable (`disabledFocusable`) and a click,
           Enter or Space opens the drawer (#295). Fluent swallows events on a
           disabled-focusable button, so they're caught on the way down. */}
@@ -313,7 +338,7 @@ export function UrlBar({
             appearance="primary"
             size="medium"
             onClick={execute}
-            disabled={(!!disabledReason || loading) && !blockedByAdvisories}
+            disabled={((!!disabledReason || loading) && !blockedByAdvisories) || bothBusy}
             disabledFocusable={blockedByAdvisories}
           >
             {executeVerb}
