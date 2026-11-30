@@ -238,6 +238,10 @@ has C# / HTTP / Python / PPTB.
   credential / impersonation headers), and **Show all** searches them. Turn
   the history off or clear it in Settings. Each mode keeps its unsaved request
   when you switch modes.
+- **Compare runs** — pick two of a mode's runs from this session and see the
+  rows added, removed and changed (matched on the primary key), the columns
+  that differ, or a JSON diff of the bodies. Responses are kept in memory
+  only, for the session.
 - **Results** — CSV export (formulas neutralised for spreadsheets), JSON
   export, Copy as TSV, and response-size hints.
 - **Accessibility** — labelled inputs, readable badges and live-region

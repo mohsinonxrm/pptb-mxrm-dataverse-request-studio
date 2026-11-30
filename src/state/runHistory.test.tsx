@@ -25,8 +25,10 @@ import {
   recordRuns,
   runHistoryKey,
   setHistoryEnabled,
+  addRun,
   useRecentRuns,
 } from './runHistory';
+import { __resetRunBodies, getRunBody } from './runBodies';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -205,6 +207,18 @@ describe('useRecentRuns', () => {
     expect(api![0].map((r) => r.id)).toEqual(['r-1']);
     reload('create');
     expect(api![0]).toEqual([]);
+  });
+
+  it('keeps an added run’s body in memory, never in storage (#231)', () => {
+    __resetRunBodies();
+    mount();
+    const { id: _id, ts: _ts, ...fields } = run(1);
+    act(() => api![1](addRun({ ...fields, id: 'r-b', body: { name: 'secret row' } })));
+    expect(getRunBody('retrieve-multiple', 'r-b')).toEqual({ body: { name: 'secret row' } });
+    expect(api![0][0]).not.toHaveProperty('body');
+    flushHistory();
+    expect(localStorage.getItem(runHistoryKey())).toContain('r-b');
+    expect(localStorage.getItem(runHistoryKey())).not.toContain('secret row');
   });
 
   it('updates a run in place (e.g. its row count after Retrieve all)', () => {

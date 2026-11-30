@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### ✨ Added
 
+- **Compare runs** ([#231]). Once a mode has two runs from this session,
+  Recent runs has **Compare runs**: pick two and see how the responses differ.
+  A row list is matched on the primary key (or another column you pick) and
+  lists the rows added, removed and changed, with each changed cell; one row
+  or a function's result lists the columns that differ; the **JSON** tab is a
+  side-by-side diff of the bodies, keys sorted. Annotations such as the etag
+  and formatted values are left out unless you ask. Responses are kept in
+  memory for this session only, never in run history, and clearing history
+  clears them.
+
 - **Request variables** ([#227]). Write `{{name}}` in a record id (By GUID),
   a text field, a filter value, an alternate-key value, a header, a Batch item
   or the JSON body, and set its value in **Variables** (More actions →
@@ -167,6 +177,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#232]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/232
 [#227]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/227
 [#230]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/230
+[#231]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/231
 [#233]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/233
 [#429]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/429
 [#431]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/431

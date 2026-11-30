@@ -239,6 +239,7 @@ export function RetrieveNextLinkMode({ themeMode }: { themeMode: ThemeMode }) {
     setTab('results');
     setRecents(
       addRun({
+        body: res.body,
         modeId: 'retrieve-nextlink',
         url: shown.url,
         method: 'GET',

@@ -298,6 +298,7 @@ export function RetrieveSingleMode({ themeMode }: { themeMode: ThemeMode }) {
     setTab('results');
     setRecents(
       addRun({
+        body: res.body,
         snapshot: currentSerialized,
         modeId: 'retrieve-single',
         url: built.relativeUrl,
