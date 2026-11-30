@@ -86,23 +86,53 @@ Three pieces, each its own PR into `dev`:
 - `ResponseCompare` takes two `{ label, status, body }` sides, so PR 2 reuses
   it for Primary and Secondary, and PR 3 for Before and After.
 
-## 2. Run on the secondary connection (next)
-- Manifest: `features.connections` goes from `1` to `{ "min": 1, "max": 2 }`.
-  PPTB's picker then shows an optional second slot
-  (`resolveConnectionSlots`, `selectMultiConnection`).
-- The secondary's name and URL come from
-  `toolboxAPI.connections.getConnection('secondary')`. The tool context has
-  `secondaryConnectionUrl` / `connectionUrls`.
-- Every host call takes a `connectionTarget` (`dataverseAPI.d.ts`). `dvHost`
-  passes `undefined` today. A run on the secondary threads `'secondary'`
-  through the mode's `runtime` call, including the executor's own lookups
-  (`requireExistingRecord`, `executeAssociate`'s source retrieve).
-- **Reads** run on both connections and open the compare.
-- **Writes** ask first, naming both environments, like the write
-  confirmations (#241).
-- The request is built with the primary's metadata. A table or column that's
-  missing on the secondary comes back as the secondary's error, shown on its
-  side.
+## 2. Run on both connections
+
+### Decisions (owner, 2026-11-29)
+| Question | Decision |
+| --- | --- |
+| Manifest | `features.connections` `{ "min": 1, "max": 2 }`. ToolBox launches DRS with its two-slot picker; the second slot is optional. |
+| Modes | Reads: Retrieve Multiple, Retrieve Single, Predefined Query, Execute Function. Writes with a body: Create, Execute Action, Execute Workflow. |
+| Placement | **Run on both**, a secondary button beside Execute, shown only with a second connection. |
+
+### Host
+- `pptbBridge` reads the second connection with
+  `toolboxAPI.connections.getConnection('secondary')`, beside the primary,
+  on start and on every `connection:updated` (ToolBox sends it when the
+  connections change). It's `session.secondary` (`{ name, url, environment }`
+  or null). A failed read gives null (nothing org-scoped depends on it, and
+  ToolBox may already route `'secondary'` elsewhere); no primary, no
+  secondary.
+- ToolBox routes `'secondary'` to whatever slot 2 holds at the moment of the
+  call, so Run on both reads it afresh (`readSecondaryConnection`) before
+  the confirmation, after it, and again just before sending to it. A slot
+  changed meanwhile stops the send ("Not sent") rather than write to an
+  environment nobody confirmed.
+- `dvHost.queryData`, `create` and `execute` take a `target`. The executors
+  of the seven modes, and their `runtime` entries, take it after the
+  headers. Without one, the host call is made exactly as before (no extra
+  argument), so the primary path is unchanged.
+
+### UI: `shell/compare/RunOnBoth.tsx`
+- `UrlBar` gets `runOnBoth: (target) => Promise<ExecResult>`; each mode
+  passes its own runtime call with the same state and headers as Execute.
+- The button is disabled with Execute (same blockers) and while it runs.
+- A write (any method but GET) always asks: `confirmWrite` takes several
+  targets, lists both environments, and the strictest rule applies (typed
+  on Production with safe mode). A mode without a spec yet gets a generic
+  one. If either connection changes while the dialog is open, nothing is
+  sent.
+- It sends to the primary, then the secondary (each can raise the host's
+  header prompt), and shows each side's status, time and error message,
+  then `ResponseCompare` (Primary vs Secondary).
+- The request is built from the primary's metadata. A table or column
+  missing on the secondary comes back as the secondary's error.
+- The responses don't go to Recent runs or the mode's results.
+- While it runs, Execute (and Ctrl+Enter) waits, and the dialog can't be
+  closed (closing would lose the answers, and seeing them again would mean
+  sending again). A second connection removed in ToolBox resets the dialog.
+- Headers go to both, impersonation included: the dialog says the user must
+  exist in both.
 
 ## 3. Before / after for writes (after that)
 - For Update and Upsert, optionally GET the row (the columns the body sets)

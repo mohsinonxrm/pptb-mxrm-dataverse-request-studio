@@ -47,7 +47,10 @@
     "microsoft"
   ],
   "features": {
-    "connections": 1,
+    "connections": {
+      "min": 1,
+      "max": 2
+    },
     "minAPI": "1.2.8"
   },
   "configurations": {

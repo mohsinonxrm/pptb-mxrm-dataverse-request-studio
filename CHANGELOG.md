@@ -19,6 +19,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   memory for this session only, never in run history, and clearing history
   clears them.
 
+- **Run on both connections** ([#231]). DRS can now take a second connection
+  when ToolBox launches it (optional: pick only the primary to work as
+  before). With one, **Run on both** beside Execute sends the request to each
+  connection and compares the two responses, as Compare runs does. It's in
+  Retrieve Multiple, Retrieve Single, Predefined Query and Execute Function,
+  and in Create, Execute Action and Execute Workflow, where it always asks
+  first and names both environments. The request is built from the primary's
+  metadata; the responses aren't added to Recent runs.
+
 - **Request variables** ([#227]). Write `{{name}}` in a record id (By GUID),
   a text field, a filter value, an alternate-key value, a header, a Batch item
   or the JSON body, and set its value in **Variables** (More actions →

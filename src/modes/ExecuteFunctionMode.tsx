@@ -609,6 +609,8 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
           disabledReason={disabledReason}
           loading={loading}
           onExecute={onExecute}
+          // Run on both connections (#231): the same request, to a chosen connection.
+          runOnBoth={(t) => runtime.function(sent, headerItemsToObject(sent.headers, null), t)}
           advisories={advisories}
           onAdvisoryFocus={setActivePath}
           variables={vars}

@@ -40,6 +40,7 @@
 import {
   dvHost,
   HostNotAvailableError,
+  type ConnectionTarget,
   type RawRequest,
   type RawResponse,
 } from '../host/pptbBridge';
@@ -592,6 +593,12 @@ export function sendable(headers?: Record<string, string>): Record<string, strin
   return toWireHeaders(headers);
 }
 
+/**
+ * The connection argument of a host call (#231): only when one is named, so
+ * a call to the primary is made exactly as before.
+ */
+const on = (target?: ConnectionTarget): [] | [ConnectionTarget] => (target ? [target] : []);
+
 function isExecResult(x: unknown): x is ExecResult {
   return typeof x === 'object' && x !== null && 'ok' in x && 'status' in x;
 }
@@ -626,15 +633,19 @@ const sendsPageSize = (h: Record<string, string> | undefined) =>
 export async function executeRetrieveMultiple(
   s: RetrieveMultipleState,
   composed?: Record<string, string>,
+  target?: ConnectionTarget,
 ): Promise<ExecResult> {
   const dropped = refuseHeaderProblems(composed);
   if (dropped) return dropped;
-  if (s.countOnly) return executeCount(s, composed);
+  if (s.countOnly) return executeCount(s, composed, target);
   // Change tracking (#233) asks for a delta link with `odata.track-changes`.
   const headers = readHeaders(composed, s.prefer.maxpagesize, !!s.prefer.trackChanges);
   // The page size goes on the wire, so `$top` is left out, as in the Code tab (#219).
   const built = buildRetrieveMultiple(s);
-  const res = await timed(() => dvHost.queryData(built.relativeNoBase, headers), headers);
+  const res = await timed(
+    () => dvHost.queryData(built.relativeNoBase, headers, ...on(target)),
+    headers,
+  );
   if (isExecResult(res)) return res;
   return ok(200, res.value, res.ms);
 }
@@ -660,13 +671,17 @@ export function readCount(body: unknown): { count: number; limitExceeded?: boole
 async function executeCount(
   s: RetrieveMultipleState,
   composed?: Record<string, string>,
+  target?: ConnectionTarget,
 ): Promise<ExecResult> {
   const sent = readHeaders(composed, null);
   // Sent headers replace the host's own Prefer, which asks for every
   // annotation; ask again for the one that says the count is capped.
   const headers = sent ? { ...sent, Prefer: COUNT_ONLY_PREFER } : undefined;
   const built = buildRetrieveMultiple(s);
-  const res = await timed(() => dvHost.queryData(built.relativeNoBase, headers), headers);
+  const res = await timed(
+    () => dvHost.queryData(built.relativeNoBase, headers, ...on(target)),
+    headers,
+  );
   if (isExecResult(res)) return res;
   const read = readCount(res.value);
   if (!read) {
@@ -705,6 +720,7 @@ function refuseUrlParts(
 export async function executeRetrieveSingle(
   s: RetrieveSingleState,
   composed?: Record<string, string>,
+  target?: ConnectionTarget,
 ): Promise<ExecResult> {
   const dropped = refuseHeaderProblems(composed);
   if (dropped) return dropped;
@@ -718,7 +734,10 @@ export async function executeRetrieveSingle(
   // — for /accounts(id) it returns the single record as the first element.
   // Cast through unknown so TS lets us index a typed array shape that's
   // really just the OData response we know is a singleton in this code path.
-  const res = await timed(() => dvHost.queryData(built.relativeNoBase, headers), headers);
+  const res = await timed(
+    () => dvHost.queryData(built.relativeNoBase, headers, ...on(target)),
+    headers,
+  );
   // The host rejects every non-2xx, so a matching If-None-Match arrives as a
   // failed 304. That's the answer the header asks for: the row hasn't
   // changed since that etag.
@@ -768,6 +787,7 @@ export async function executeAbsoluteUrl(
 export async function executePredefined(
   s: PredefinedQueryState,
   composed?: Record<string, string>,
+  target?: ConnectionTarget,
 ): Promise<ExecResult> {
   const dropped = refuseHeaderProblems(composed);
   if (dropped) return dropped;
@@ -807,7 +827,7 @@ export async function executePredefined(
     collection = `${src.entitySetName}(${r.recordId})/${r.navProperty}`;
   }
   const path = `${collection}?${param}=${s.queryId}${top}`;
-  const res = await timed(() => dvHost.queryData(path, headers), headers);
+  const res = await timed(() => dvHost.queryData(path, headers, ...on(target)), headers);
   if (isExecResult(res)) return res;
   return ok(200, res.value, res.ms);
 }
@@ -817,12 +837,13 @@ export async function executePredefined(
 export async function executeCreate(
   s: CreateState,
   headers?: Record<string, string>,
+  target?: ConnectionTarget,
 ): Promise<ExecResult> {
   const dropped = refuseHeaderProblems(headers);
   if (dropped) return dropped;
   const body = buildCreateBody(s);
   const wire = sendable(headers);
-  const res = await timed(() => dvHost.create(s.table, body, wire), wire);
+  const res = await timed(() => dvHost.create(s.table, body, wire, ...on(target)), wire);
   if (isExecResult(res)) return res;
   return ok(201, res.value, res.ms);
 }
@@ -1434,6 +1455,7 @@ export async function executeDisassociate(
 export async function executeAction(
   s: ExecuteActionState,
   headers?: Record<string, string>,
+  target?: ConnectionTarget,
 ): Promise<ExecResult> {
   const dropped = refuseHeaderProblems(headers);
   if (dropped) return dropped;
@@ -1476,6 +1498,7 @@ export async function executeAction(
           parameters: params,
         },
         sent,
+        ...on(target),
       ),
     sent,
   );
@@ -1486,6 +1509,7 @@ export async function executeAction(
 export async function executeFunction(
   s: ExecuteFunctionState,
   composed?: Record<string, string>,
+  target?: ConnectionTarget,
 ): Promise<ExecResult> {
   const dropped = refuseHeaderProblems(composed);
   if (dropped) return dropped;
@@ -1534,7 +1558,7 @@ export async function executeFunction(
   }
   // Impersonation headers only (#109).
   const headers = sendable(allowedHeaders('impersonation', composed));
-  const res = await timed(() => dvHost.queryData(path, headers), headers);
+  const res = await timed(() => dvHost.queryData(path, headers, ...on(target)), headers);
   if (isExecResult(res)) return res;
   return ok(200, res.value, res.ms);
 }
@@ -1542,6 +1566,7 @@ export async function executeFunction(
 export async function executeWorkflow(
   s: ExecuteWorkflowState,
   headers?: Record<string, string>,
+  target?: ConnectionTarget,
 ): Promise<ExecResult> {
   const dropped = refuseHeaderProblems(headers);
   if (dropped) return dropped;
@@ -1567,6 +1592,7 @@ export async function executeWorkflow(
           parameters: { EntityId: s.entityId },
         },
         sent,
+        ...on(target),
       ),
     sent,
   );

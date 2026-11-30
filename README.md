@@ -242,6 +242,10 @@ has C# / HTTP / Python / PPTB.
   rows added, removed and changed (matched on the primary key), the columns
   that differ, or a JSON diff of the bodies. Responses are kept in memory
   only, for the session.
+- **Run on both connections** — pick a second connection when ToolBox
+  launches DRS, and **Run on both** sends the request to each and compares
+  the responses. Writes (Create, Execute Action, Execute Workflow) ask first,
+  naming both environments.
 - **Results** — CSV export (formulas neutralised for spreadsheets), JSON
   export, Copy as TSV, and response-size hints.
 - **Accessibility** — labelled inputs, readable badges and live-region

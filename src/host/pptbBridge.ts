@@ -53,7 +53,23 @@ export interface HostSession {
    * apart from "no connection".
    */
   handshakeDone: boolean;
+  /**
+   * The second connection picked in ToolBox (#231), or null: Run on both
+   * connections sends the request to it too.
+   */
+  secondary: SecondaryConnection | null;
 }
+
+/** The tool's second connection (#231). */
+export interface SecondaryConnection {
+  name: string;
+  url: string;
+  /** "Dev" / "Test" / "UAT" / "Production", or empty. */
+  environment: string;
+}
+
+/** Which connection a call goes to (#231). Omitted: the primary. */
+export type ConnectionTarget = 'primary' | 'secondary';
 
 type Listener = (session: HostSession) => void;
 
@@ -76,6 +92,7 @@ let session: HostSession = {
   environment: '',
   connectionName: '',
   handshakeDone: !EMBEDDED,
+  secondary: null,
 };
 
 function readBootTheme(): 'light' | 'dark' {
@@ -174,6 +191,25 @@ async function fetchActiveConnection(
   }
 }
 
+/**
+ * Read the tool's second connection (#231). `undefined` when the call failed
+ * (keep what's known), `null` when there's none.
+ */
+async function fetchSecondaryConnection(
+  api: NonNullable<Window['toolboxAPI']>,
+): Promise<SecondaryConnection | null | undefined> {
+  const get = api.connections?.getConnection;
+  if (!get) return null; // A ToolBox without multi-connection support.
+  try {
+    const c = await get('secondary');
+    if (!c) return null;
+    return { name: c.name ?? '', url: c.url ?? '', environment: c.environment ?? '' };
+  } catch (e) {
+    console.warn('[pptbBridge] getConnection(secondary) failed', e);
+    return undefined;
+  }
+}
+
 /** The `id` carried by a `connection:deleted` payload (`{ id }` in PPTB 1.2.7), if any. */
 function deletedConnectionId(data: unknown): string | null {
   if (data && typeof data === 'object' && 'id' in data) {
@@ -236,7 +272,14 @@ async function refetchConnection(
   disconnectOnFailure = false,
 ): Promise<void> {
   const read = ++connectionReads;
-  const conn = await fetchActiveConnection(api);
+  const [conn, second] = await Promise.all([
+    fetchActiveConnection(api),
+    fetchSecondaryConnection(api),
+  ]);
+  // A failed read of the second connection drops it (hiding Run on both)
+  // rather than keep one ToolBox may no longer route 'secondary' to.
+  // Nothing org-scoped hangs off it.
+  const secondary = second ?? null;
   const newest = read === connectionReads;
   if (read < appliedRead) return; // a newer read already set the session
   // A failed read keeps the last known session: a transient host error (e.g.
@@ -254,20 +297,48 @@ async function refetchConnection(
         environment: '',
         connectionName: '',
         handshakeDone: true,
+        secondary: null,
       });
       return;
     }
     console.warn('[pptbBridge] keeping the last known connection after a failed refetch');
     // No last-known session at startup: the tool is "not connected" until a
-    // connection event or Retry re-reads it.
-    if (!session.handshakeDone) emit({ ...session, handshakeDone: true });
+    // connection event or Retry re-reads it. The second connection was read
+    // on its own, so it's applied all the same.
+    emit({
+      ...session,
+      handshakeDone: true,
+      secondary: session.connected ? secondary : null,
+    });
     return;
   }
   if (!newest && !conn.connected) return; // a stale "not connected"
   appliedRead = read;
   const { id, ...snapshot } = conn;
   activeConnectionId = id;
-  emit({ ...session, ...snapshot, handshakeDone: true });
+  emit({
+    ...session,
+    ...snapshot,
+    handshakeDone: true,
+    secondary: snapshot.connected ? secondary : null,
+  });
+}
+
+/**
+ * Read the second connection now (#231), as ToolBox routes 'secondary' at
+ * this moment, and update the session with it. Run on both reads it before
+ * confirming and again before sending, so a slot changed in ToolBox
+ * meanwhile can't receive a write the user didn't confirm. A failed read
+ * gives null.
+ */
+export async function readSecondaryConnection(): Promise<SecondaryConnection | null> {
+  if (!EMBEDDED || typeof window === 'undefined' || !window.toolboxAPI) return session.secondary;
+  const next = session.connected
+    ? ((await fetchSecondaryConnection(window.toolboxAPI)) ?? null)
+    : null;
+  if (JSON.stringify(next) !== JSON.stringify(session.secondary))
+    emit({ ...session, secondary: next });
+  return next;
 }
 
 /**
@@ -395,13 +466,16 @@ function tb(): ToolBoxAPI.API {
 // ── Dataverse host surface ───────────────────────────────────────────────
 export const dvHost = {
   // CRUD
+  // `target` (#231): the second connection for Run on both connections; the
+  // primary when omitted, and then the call is made as before.
   create: (
     entity: string,
     body: Record<string, unknown>,
     headers?: DataverseAPI.AdditionalHeaders,
+    target?: ConnectionTarget,
   ) => {
     const h = sendHeaders(headers);
-    return h ? dv().create(entity, body, undefined, h) : dv().create(entity, body);
+    return h || target ? dv().create(entity, body, target, h) : dv().create(entity, body);
   },
   retrieve: (entity: string, id: string, columns?: string[]) => dv().retrieve(entity, id, columns),
   update: (
@@ -476,9 +550,13 @@ export const dvHost = {
   },
 
   // Queries. Headers carry the read's `Prefer` page size (#219).
-  queryData: (odata: string, headers?: DataverseAPI.AdditionalHeaders) => {
+  queryData: (
+    odata: string,
+    headers?: DataverseAPI.AdditionalHeaders,
+    target?: ConnectionTarget,
+  ) => {
     const h = sendHeaders(headers);
-    return h ? dv().queryData(odata, undefined, h) : dv().queryData(odata);
+    return h || target ? dv().queryData(odata, target, h) : dv().queryData(odata);
   },
   fetchXmlQuery: (xml: string) => dv().fetchXmlQuery(xml),
 
@@ -492,9 +570,10 @@ export const dvHost = {
       parameters?: Record<string, unknown>;
     },
     headers?: DataverseAPI.AdditionalHeaders,
+    target?: ConnectionTarget,
   ) => {
     const h = sendHeaders(headers);
-    return h ? dv().execute(req, undefined, h) : dv().execute(req);
+    return h || target ? dv().execute(req, target, h) : dv().execute(req);
   },
 
   // Relationships. Headers: impersonation and bypass (#109).
