@@ -363,7 +363,7 @@ export function UpsertMode({ themeMode }: { themeMode: ThemeMode }) {
   };
 
   const onLoadSaved = (entry: SavedRequest) => {
-    if (entry.modeId !== 'upsert') return;
+    if (entry.modeId !== 'upsert') return false;
     const snap = entry.state as SerializedUpsertState;
     if (entities.length > 0 && !entities.some((e) => e.logicalName === snap.table)) {
       notify(
@@ -371,7 +371,7 @@ export function UpsertMode({ themeMode }: { themeMode: ThemeMode }) {
           `isn't available in this environment. The solution may have been ` +
           `removed or you may be connected to a different org.`,
       );
-      return;
+      return false;
     }
     setState(deserializeUpsert(snap));
     setLastSavedId(entry.id);

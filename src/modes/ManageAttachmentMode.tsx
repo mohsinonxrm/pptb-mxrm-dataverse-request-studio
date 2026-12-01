@@ -265,7 +265,7 @@ export function ManageAttachmentMode({ themeMode }: { themeMode: ThemeMode }) {
     setLastSavedHash(hashState(saved.state));
   };
   const onLoadSaved = (entry: SavedRequest) => {
-    if (entry.modeId !== 'manage-attachment') return;
+    if (entry.modeId !== 'manage-attachment') return false;
     const snap = entry.state as SerializedManageAttachmentState;
     // We don't gate by entity availability — both 'activitymimeattachment' and
     // 'annotation' are system tables present in every Dataverse environment.

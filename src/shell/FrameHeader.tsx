@@ -31,13 +31,9 @@ import { RequestTypePicker } from '../primitives/RequestTypePicker';
 import { SettingsDrawer } from './SettingsDrawer';
 import { VariablesDialog } from './VariablesDialog';
 import { useVariables } from '../host/requestVariables';
-import {
-  normalizeRequestVariables,
-  sameVariables,
-  setRequestVariables,
-  useRequestVariables,
-} from '../state/requestScopedVariables';
-import { setRequestTests, useRequestTests } from '../state/requestTests';
+import { sameVariables, useRequestVariables } from '../state/requestScopedVariables';
+import { useRequestTests } from '../state/requestTests';
+import { loadSavedEntry } from '../state/loadSavedEntry';
 import { sameTests } from '../engine/tests/requestTests';
 import { useSavedRequests } from '../state/useSavedRequests';
 import { usePersistedSettings } from '../host/usePersistedSettings';
@@ -242,9 +238,9 @@ export function FrameHeader({
           <SavedLibraryButton
             modeId={saveCtx.modeId}
             onLoad={(entry) => {
-              setRequestVariables(activeId, normalizeRequestVariables(entry.variables));
-              setRequestTests(activeId, entry.tests);
-              saveCtx.onLoadSaved(entry);
+              // The mode decides first (#456): a refused entry keeps its
+              // variables and tests off the request that stays.
+              void loadSavedEntry(entry, activeId, saveCtx.onLoadSaved);
             }}
             currentId={saveCtx.lastSavedId}
             dirty={saveCtx.dirty || variablesDirty}

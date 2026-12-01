@@ -234,3 +234,44 @@ describe('RetrieveMultipleMode count only with $apply on (#272)', () => {
     expect(hostEl!.textContent).not.toContain('is ignored while $apply is active');
   });
 });
+
+// #456: what the mode says about a saved entry reaches the header, so a
+// refused one brings none of its variables or tests.
+describe('loading a saved request (#456)', () => {
+  const entry = (over: Partial<SavedRequest>) =>
+    ({
+      id: 'e',
+      name: 'E',
+      modeId: 'retrieve-multiple',
+      orgScope: 'default',
+      savedAt: 1,
+      state: serializeRetrieveMultiple(retrieveMultipleState()),
+      ...over,
+    }) as SavedRequest;
+
+  it('refuses another mode’s entry, and a table this environment lacks', () => {
+    render();
+    let r: unknown;
+    act(() => {
+      r = published!.onLoadSaved(entry({ modeId: 'create' }));
+    });
+    expect(r).toBe(false);
+    act(() => {
+      r = published!.onLoadSaved(
+        entry({
+          state: serializeRetrieveMultiple(retrieveMultipleState({ table: 'nosuchtable' })),
+        }),
+      );
+    });
+    expect(r).toBe(false);
+  });
+
+  it('takes one it can load', () => {
+    render();
+    let r: unknown = 'unset';
+    act(() => {
+      r = published!.onLoadSaved(entry({}));
+    });
+    expect(r).not.toBe(false);
+  });
+});

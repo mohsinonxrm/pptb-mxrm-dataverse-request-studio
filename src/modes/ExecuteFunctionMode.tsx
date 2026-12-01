@@ -10,7 +10,7 @@
 // Reference:
 //   https://learn.microsoft.com/en-us/power-apps/developer/data-platform/webapi/use-web-api-functions
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Flash20Regular,
   Flash20Filled,
@@ -245,14 +245,27 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
     setActivePath('pick');
   });
 
+  // A load still resolving its action when a newer one starts, or when the
+  // mode closes, doesn't apply: it returns false, so the header leaves the
+  // request's variables and tests alone too (#456).
+  const loadSeq = useRef(0);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const onLoadSaved = async (entry: SavedRequest) => {
-    if (entry.modeId !== 'exec-function') return;
+    if (entry.modeId !== 'exec-function') return false;
+    const seq = ++loadSeq.current;
     const snap = entry.state as SerializedExecuteFunctionState;
     // Check the SNAPSHOT's function binding, not the currently selected one
     // (#56). A CSDL load failure skips the guard; the picker surfaces it.
     const snapFn = snap.functionName
       ? await actionsProvider.find(snap.functionName).catch(() => undefined)
       : undefined;
+    if (!mounted.current || seq !== loadSeq.current) return false;
     const snapEntity =
       snapFn && snapFn.binding.kind !== 'unbound' ? snapFn.binding.entityType : null;
     if (snapEntity && entities.length > 0 && !entities.some((e) => e.logicalName === snapEntity)) {
@@ -260,7 +273,7 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
         `Can't load "${entry.name}": bound entity \`${snapEntity}\` ` +
           `isn't available in this environment.`,
       );
-      return;
+      return false;
     }
     setState(deserializeExecuteFunction(snap));
     setLastSavedId(entry.id);

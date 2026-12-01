@@ -335,7 +335,7 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
   };
 
   const onLoadSaved = (entry: SavedRequest) => {
-    if (entry.modeId !== 'update') return;
+    if (entry.modeId !== 'update') return false;
     const snap = entry.state as SerializedUpdateState;
     if (entities.length > 0 && !entities.some((e) => e.logicalName === snap.table)) {
       notify(
@@ -343,7 +343,7 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
           `isn't available in this environment. The solution may have been ` +
           `removed or you may be connected to a different org.`,
       );
-      return;
+      return false;
     }
     setState(deserializeUpdate(snap));
     setLastSavedId(entry.id);

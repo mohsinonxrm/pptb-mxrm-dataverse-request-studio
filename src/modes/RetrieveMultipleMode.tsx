@@ -244,7 +244,7 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
     // The library is mode-routed already (modeId filter in the popover),
     // but defend against a manually-hand-crafted bucket import: refuse
     // to hydrate from a non-retrieve-multiple snapshot.
-    if (entry.modeId !== 'retrieve-multiple') return;
+    if (entry.modeId !== 'retrieve-multiple') return false;
     // SaveContext erases the state type so storage stays mode-agnostic.
     // Cast back to our serialized shape now that we've routed by modeId.
     const snap = entry.state as SerializedRetrieveMultipleState;
@@ -266,7 +266,7 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
             `isn't available in this environment. The solution may have been ` +
             `removed or you may be connected to a different org.`,
         );
-        return;
+        return false;
       }
     }
     // Hydrate the state. `deserializeRetrieveMultiple` re-inits the

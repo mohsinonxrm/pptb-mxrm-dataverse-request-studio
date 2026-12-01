@@ -10,7 +10,7 @@
 // Reference:
 //   https://learn.microsoft.com/en-us/power-apps/developer/data-platform/webapi/use-web-api-actions
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Flash20Regular,
   Flash20Filled,
@@ -325,8 +325,20 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
     setLastSavedId(saved.id);
     setLastSavedHash(hashState(saved.state));
   };
+  // A load still resolving its action when a newer one starts, or when the
+  // mode closes, doesn't apply: it returns false, so the header leaves the
+  // request's variables and tests alone too (#456).
+  const loadSeq = useRef(0);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const onLoadSaved = async (entry: SavedRequest) => {
-    if (entry.modeId !== 'exec-action') return;
+    if (entry.modeId !== 'exec-action') return false;
+    const seq = ++loadSeq.current;
     const snap = entry.state as SerializedExecuteActionState;
     // Entity-existence guard only matters for bound actions; unbound is fine
     // even on orgs that don't have the source's entity provisioned (rare).
@@ -335,6 +347,7 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
     const snapAction = snap.actionName
       ? await actionsProvider.find(snap.actionName).catch(() => undefined)
       : undefined;
+    if (!mounted.current || seq !== loadSeq.current) return false;
     const snapEntity =
       snapAction && snapAction.binding.kind !== 'unbound' ? snapAction.binding.entityType : null;
     if (snapEntity && entities.length > 0 && !entities.some((e) => e.logicalName === snapEntity)) {
@@ -342,7 +355,7 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
         `Can't load "${entry.name}": bound entity \`${snapEntity}\` ` +
           `isn't available in this environment.`,
       );
-      return;
+      return false;
     }
     setState(deserializeExecuteAction(snap));
     setLastSavedId(entry.id);

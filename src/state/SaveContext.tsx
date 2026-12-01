@@ -29,8 +29,13 @@ export interface SaveContextValue {
   lastSavedId?: string;
   /** Called after a successful save — the mode updates its dirty baseline. */
   onSaved: (saved: SavedRequest) => void;
-  /** Called when the user picks a saved entry to load. The mode validates + hydrates state. */
-  onLoadSaved: (entry: SavedRequest) => void;
+  /**
+   * Called when the user picks a saved entry to load. The mode validates +
+   * hydrates state. Returns (or resolves to) `false` when it refuses the
+   * entry (another mode's, or a table / action this environment lacks), so
+   * the header leaves the current request's variables and tests alone (#456).
+   */
+  onLoadSaved: (entry: SavedRequest) => void | boolean | Promise<void | boolean>;
 }
 
 // Two pieces:
