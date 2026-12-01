@@ -248,6 +248,9 @@ has C# / HTTP / Python / PPTB.
   naming both environments.
 - **Before and after** — Update and Upsert can read the row before and after
   sending, and show every column that changed, plug-ins' changes included.
+- **Request tests** — checks on the status, time, body or headers of every
+  response, saved with the request, and rules that set a variable from the
+  response for the next request.
 - **Results** — CSV export (formulas neutralised for spreadsheets), JSON
   export, Copy as TSV, and response-size hints.
 - **Accessibility** — labelled inputs, readable badges and live-region

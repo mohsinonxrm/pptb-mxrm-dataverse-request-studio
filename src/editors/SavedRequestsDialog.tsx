@@ -13,6 +13,7 @@
 // routing is the caller's responsibility — the dialog just hands back
 // the SavedRequest; the mode decides what to do with `state`.
 
+import type { TestRule } from '../engine/tests/requestTests';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Globe20Regular } from '@fluentui/react-icons';
 import { CrossOrgSavedDialog } from './CrossOrgSavedDialog';
@@ -184,6 +185,8 @@ export interface SaveButtonProps {
   lastSavedId?: string;
   /** The request's own `{{name}}` values (#227), saved with it. */
   variables?: { name: string; value: string }[];
+  /** The request's tests (#267), saved with it. */
+  tests?: TestRule[];
   /** Called after a successful save with the saved entry. The mode uses it to
    *  remember `lastSavedId` for subsequent overwrites + to refresh dirty state. */
   onSaved: (saved: SavedRequest) => void;
@@ -196,6 +199,7 @@ export function SaveButton({
   lastSavedId,
   onSaved,
   variables,
+  tests,
 }: SaveButtonProps) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
@@ -250,6 +254,7 @@ export function SaveButton({
       state,
       savedAt: Date.now(),
       ...(variables?.length ? { variables } : {}),
+      ...(tests?.length ? { tests } : {}),
     };
     const r = save(entry, replaceId ? { replaceId } : undefined);
     if (!r.ok) {

@@ -49,6 +49,7 @@ import { HostProvider, useHostSession } from './host/HostContext';
 import { SettingsProvider } from './host/usePersistedSettings';
 import { VariablesProvider } from './host/requestVariables';
 import { OpenScopeProvider } from './host/useOpenScope';
+import { ActiveModeContext } from './state/activeMode';
 import { activeOrg, onActiveOrgChange } from './host/activeOrg';
 
 // Wire metadata lookup into the filter-tree encoder (avoids a circular import).
@@ -157,32 +158,34 @@ function Frame({
     // group color (green for Write, orange for Execute, etc.). The Read
     // group keeps v9 defaults (blue), so we omit data-mode-group there.
     <div className={s.frame} data-mode-group={type.group === 'read' ? undefined : type.group}>
-      <SaveContextRoot value={saveCtx} setValue={setSaveCtx}>
-        <FrameHeader
-          themeMode={themeMode}
-          setThemeMode={setThemeMode}
-          activeId={activeId}
-          setActiveId={setActiveId}
-        />
-        {/* Every mode in the registry is now `implemented: true`, so the
+      <ActiveModeContext.Provider value={activeId}>
+        <SaveContextRoot value={saveCtx} setValue={setSaveCtx}>
+          <FrameHeader
+            themeMode={themeMode}
+            setThemeMode={setThemeMode}
+            activeId={activeId}
+            setActiveId={setActiveId}
+          />
+          {/* Every mode in the registry is now `implemented: true`, so the
             previous `__stub__` prefix detour
             was dead code. The default fallback (line below) still catches
             unknown IDs via StubMode. The `implemented` field is kept on the
             schema as a feature-flag for future modes added in WIP. */}
-        <ModeRouter
-          key={orgEpoch}
-          modeId={activeId}
-          themeMode={themeMode}
-          setActiveId={setActiveId}
-        />
-        {orgEpoch !== noticeDismissedAt && lastSwitch && (
-          <ConnectionSwitchNotice
-            {...lastSwitch}
-            modeLabel={type.name}
-            onDismiss={() => setNoticeDismissedAt(orgEpoch)}
+          <ModeRouter
+            key={orgEpoch}
+            modeId={activeId}
+            themeMode={themeMode}
+            setActiveId={setActiveId}
           />
-        )}
-      </SaveContextRoot>
+          {orgEpoch !== noticeDismissedAt && lastSwitch && (
+            <ConnectionSwitchNotice
+              {...lastSwitch}
+              modeLabel={type.name}
+              onDismiss={() => setNoticeDismissedAt(orgEpoch)}
+            />
+          )}
+        </SaveContextRoot>
+      </ActiveModeContext.Provider>
     </div>
   );
 }

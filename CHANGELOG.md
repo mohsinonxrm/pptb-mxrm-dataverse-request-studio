@@ -36,6 +36,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   columns it set. The reads run as you, without the request's headers, and a
   failed read never stops the request.
 
+- **Request tests** ([#267]). Results has a **Tests** button on every
+  response: add checks on the status (a code or `2xx`), the time, a value
+  at a body path (`value[0].name`, `value.length`) or a response header, and
+  each runs after every Execute, with what it got and why it failed. **Set a
+  variable** writes an environment variable from the response, so the next
+  request can use a created row's id as `{{name}}`. Tests are saved with
+  the request and carried by the library's export and import. No scripts
+  run: tests are declarative.
+
 - **Request variables** ([#227]). Write `{{name}}` in a record id (By GUID),
   a text field, a filter value, an alternate-key value, a header, a Batch item
   or the JSON body, and set its value in **Variables** (More actions →
@@ -195,6 +204,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#227]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/227
 [#230]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/230
 [#231]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/231
+[#267]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/267
 [#233]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/233
 [#429]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/429
 [#431]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/431
