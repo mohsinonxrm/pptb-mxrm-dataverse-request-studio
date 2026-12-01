@@ -535,7 +535,7 @@ export function PredefinedQueryMode({ themeMode }: { themeMode: ThemeMode }) {
   };
 
   const onLoadSaved = (entry: SavedRequest) => {
-    if (entry.modeId !== 'predefined-query') return;
+    if (entry.modeId !== 'predefined-query') return false;
     const snap = entry.state as SerializedPredefinedQueryState;
     if (entities.length > 0 && !entities.some((e) => e.logicalName === snap.table)) {
       notify(
@@ -543,7 +543,7 @@ export function PredefinedQueryMode({ themeMode }: { themeMode: ThemeMode }) {
           `isn't available in this environment. The solution may have been ` +
           `removed or you may be connected to a different org.`,
       );
-      return;
+      return false;
     }
     setState(deserializePredefinedQuery(snap));
     setLastSavedId(entry.id);

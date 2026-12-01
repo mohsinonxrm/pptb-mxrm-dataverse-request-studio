@@ -307,14 +307,14 @@ export function ManageImageMode({ themeMode }: { themeMode: ThemeMode }) {
     setLastSavedHash(hashState(saved.state));
   };
   const onLoadSaved = (entry: SavedRequest) => {
-    if (entry.modeId !== 'manage-image') return;
+    if (entry.modeId !== 'manage-image') return false;
     const snap = entry.state as SerializedManageImageState;
     if (entities.length > 0 && snap.table && !entities.some((e) => e.logicalName === snap.table)) {
       notify(
         `Can't load "${entry.name}": entity \`${snap.table}\` ` +
           `isn't available in this environment.`,
       );
-      return;
+      return false;
     }
     setState(deserializeManageImage(snap));
     // The loaded request has no file bytes; drop the last file's preview.

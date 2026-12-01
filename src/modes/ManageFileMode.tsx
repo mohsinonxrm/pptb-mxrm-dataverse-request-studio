@@ -260,14 +260,14 @@ export function ManageFileMode({ themeMode }: { themeMode: ThemeMode }) {
     setLastSavedHash(hashState(saved.state));
   };
   const onLoadSaved = (entry: SavedRequest) => {
-    if (entry.modeId !== 'manage-file') return;
+    if (entry.modeId !== 'manage-file') return false;
     const snap = entry.state as SerializedManageFileState;
     if (entities.length > 0 && snap.table && !entities.some((e) => e.logicalName === snap.table)) {
       notify(
         `Can't load "${entry.name}": entity \`${snap.table}\` ` +
           `isn't available in this environment.`,
       );
-      return;
+      return false;
     }
     setState(deserializeManageFile(snap));
     setLastSavedId(entry.id);

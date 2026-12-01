@@ -167,6 +167,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 🐛 Fixed
 
+- **Loading a saved request the mode refuses** ([#456]). A saved request
+  whose table or action this environment doesn't have is refused, and the
+  current request stays, but its own variables and tests had already been
+  replaced by the refused entry's. They now come along only when the mode
+  takes the entry.
+
 - **An Associate runs before its target table is loaded** ([#230]). A
   loaded or imported Associate failed with "Pick at least one target" until
   a target was picked by hand, because the requests name the target table's
@@ -214,6 +220,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#230]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/230
 [#231]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/231
 [#267]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/267
+[#456]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/456
 [#233]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/233
 [#429]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/429
 [#431]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/431

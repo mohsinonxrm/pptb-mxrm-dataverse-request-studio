@@ -250,7 +250,7 @@ export function CreateMode({ themeMode }: { themeMode: ThemeMode }) {
   };
 
   const onLoadSaved = (entry: SavedRequest) => {
-    if (entry.modeId !== 'create') return;
+    if (entry.modeId !== 'create') return false;
     const snap = entry.state as SerializedCreateState;
     if (entities.length > 0 && !entities.some((e) => e.logicalName === snap.table)) {
       notify(
@@ -258,7 +258,7 @@ export function CreateMode({ themeMode }: { themeMode: ThemeMode }) {
           `isn't available in this environment. The solution may have been ` +
           `removed or you may be connected to a different org.`,
       );
-      return;
+      return false;
     }
     setState(deserializeCreate(snap));
     setLastSavedId(entry.id);

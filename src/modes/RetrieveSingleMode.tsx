@@ -171,7 +171,7 @@ export function RetrieveSingleMode({ themeMode }: { themeMode: ThemeMode }) {
     // Defensive routing — the library popover already filters by modeId,
     // but if someone hand-edits the bucket we don't want to feed the
     // wrong shape into our deserializer.
-    if (entry.modeId !== 'retrieve-single') return;
+    if (entry.modeId !== 'retrieve-single') return false;
     const snap = entry.state as SerializedRetrieveSingleState;
 
     // Lenient validation — only block when entities have actually loaded
@@ -187,7 +187,7 @@ export function RetrieveSingleMode({ themeMode }: { themeMode: ThemeMode }) {
             `isn't available in this environment. The solution may have been ` +
             `removed or you may be connected to a different org.`,
         );
-        return;
+        return false;
       }
     }
 

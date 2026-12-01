@@ -263,7 +263,7 @@ export function AssociateMode({ themeMode }: { themeMode: ThemeMode }) {
   });
 
   const onLoadSaved = (entry: SavedRequest) => {
-    if (entry.modeId !== 'associate') return;
+    if (entry.modeId !== 'associate') return false;
     const snap = entry.state as SerializedAssociateState;
     if (entities.length > 0 && !entities.some((e) => e.logicalName === snap.table)) {
       notify(
@@ -271,7 +271,7 @@ export function AssociateMode({ themeMode }: { themeMode: ThemeMode }) {
           `isn't available in this environment. The solution may have been ` +
           `removed or you may be connected to a different org.`,
       );
-      return;
+      return false;
     }
     setState(deserializeAssociate(snap));
     setLastSavedId(entry.id);

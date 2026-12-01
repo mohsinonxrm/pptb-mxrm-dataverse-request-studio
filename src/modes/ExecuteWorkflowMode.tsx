@@ -265,7 +265,7 @@ export function ExecuteWorkflowMode({ themeMode }: { themeMode: ThemeMode }) {
     setLastSavedHash(hashState(saved.state));
   };
   const onLoadSaved = (entry: SavedRequest) => {
-    if (entry.modeId !== 'exec-workflow') return;
+    if (entry.modeId !== 'exec-workflow') return false;
     const snap = entry.state as SerializedExecuteWorkflowState;
     // Entity-existence guard on the workflow's primary entity (resolved
     // from the live workflows list after rehydration).
@@ -279,7 +279,7 @@ export function ExecuteWorkflowMode({ themeMode }: { themeMode: ThemeMode }) {
         `Can't load "${entry.name}": workflow's primary entity \`${targetWf.primaryEntity}\` ` +
           `isn't available in this environment.`,
       );
-      return;
+      return false;
     }
     setState(deserializeExecuteWorkflow(snap));
     setLastSavedId(entry.id);

@@ -423,7 +423,7 @@ export function BatchMode({
     setLastSavedHash(hashState(saved.state));
   };
   const onLoadSaved = (entry: SavedRequest) => {
-    if (entry.modeId !== modeId) return;
+    if (entry.modeId !== modeId) return false;
     const snap = entry.state as SerializedBatchState;
     setState(deserializeBatch(snap));
     setLastSavedId(entry.id);
