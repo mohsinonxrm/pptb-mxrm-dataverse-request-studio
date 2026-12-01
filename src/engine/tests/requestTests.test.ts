@@ -215,18 +215,20 @@ describe('review fixes', () => {
     expect(check({ source: 'body', path: '__proto__', op: 'exists' }).status).toBe('fail');
   });
 
-  it('refuses patterns that can take exponential time, fast', () => {
+  it('refuses patterns that can take exponential time', () => {
     for (const p of ['(a+)+', '^(a+)+$', '(\\w*)*', '(a|a)*', '(a{2,})+', '(x+x+)+y'])
       expect(unsafePattern(p)).toBe(true);
     for (const p of ['^Con', '(ab)+', '(\\d{3})-(\\d{4})', 'a+b*', '[a-z]+'])
       expect(unsafePattern(p)).toBe(false);
-    const t0 = performance.now();
+    // A refused pattern is never compiled. `(ab+)+` has the refused shape
+    // without being catastrophic, so no catastrophic pattern reaches a
+    // RegExp here either (CodeQL traces the value into `new RegExp`).
     const r = evaluate(
-      { id: 'm', kind: 'assert', source: 'body', path: 'x', op: 'matches', value: '^(a+)+$' },
-      res({ body: { x: `${'a'.repeat(40)}!` } }),
+      { id: 'm', kind: 'assert', source: 'body', path: 'x', op: 'matches', value: '(ab+)+' },
+      res({ body: { x: 'abab' } }),
     );
-    expect(r.status).toBe('fail');
-    expect(performance.now() - t0).toBeLessThan(100);
+    expect(r).toMatchObject({ status: 'fail' });
+    expect(r.message).toContain('can take too long to match');
   });
 
   it('normalize drops an unsafe pattern and a status class with less / more than, and dedupes ids', () => {
