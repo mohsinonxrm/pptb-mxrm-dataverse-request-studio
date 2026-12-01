@@ -1,6 +1,7 @@
 // Merging `@odata.nextLink` pages into a result, and the Retrieve-all loop
 // (#223). Kept free of React so the budget, Stop and stale-run rules are
 // testable on their own.
+import { carryApplied } from '../../engine/tests/requestTests';
 import type { ExecResult } from '../../engine/dataverseExecutor';
 
 type Row = Record<string, unknown>;
@@ -54,7 +55,8 @@ export function mergePage(r: ExecResult, batch: PageBatch): ExecResult {
   if (batch.nextLink) body['@odata.nextLink'] = batch.nextLink;
   else delete body['@odata.nextLink'];
   if (batch.deltaLink) body['@odata.deltaLink'] = batch.deltaLink;
-  return { ...r, body, bytes: r.bytes + batch.bytes };
+  // Still the same run: its set-variable rules (#267) don't run again.
+  return carryApplied(r, { ...r, body, bytes: r.bytes + batch.bytes });
 }
 
 /**

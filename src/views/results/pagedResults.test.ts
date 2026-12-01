@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ExecResult } from '../../engine/dataverseExecutor';
 import { mergePage, pageOf, retrieveAll, type PageBatch, type PagingStatus } from './pagedResults';
+import { markApplied, wasApplied } from '../../engine/tests/requestTests';
 
 type Row = Record<string, unknown>;
 
@@ -54,6 +55,12 @@ describe('mergePage', () => {
     expect(body['@odata.context']).toBe('ctx');
     expect(body['@odata.nextLink']).toBe('p3');
     expect(merged.bytes).toBe(500);
+  });
+
+  it('keeps the run’s set-variable mark (#267): a later page doesn’t set them again', () => {
+    const first = page(rows(0, 1), 'p2');
+    markApplied(first);
+    expect(wasApplied(mergePage(first, { rows: rows(1, 1), bytes: 1 }))).toBe(true);
   });
 
   it('drops the nextLink once the last page is in', () => {

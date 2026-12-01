@@ -37,6 +37,8 @@ import {
   setRequestVariables,
   useRequestVariables,
 } from '../state/requestScopedVariables';
+import { setRequestTests, useRequestTests } from '../state/requestTests';
+import { sameTests } from '../engine/tests/requestTests';
 import { useSavedRequests } from '../state/useSavedRequests';
 import { usePersistedSettings } from '../host/usePersistedSettings';
 import { ScopeChip } from './ScopeChip';
@@ -125,7 +127,12 @@ export function FrameHeader({
   const savedEntry = saveCtx?.lastSavedId
     ? saved.find((e) => e.id === saveCtx.lastSavedId)
     : undefined;
-  const variablesDirty = !!savedEntry && !sameVariables(savedEntry.variables, requestVariables);
+  // Its tests (#267) too.
+  const requestTests = useRequestTests(activeId);
+  const variablesDirty =
+    !!savedEntry &&
+    (!sameVariables(savedEntry.variables, requestVariables) ||
+      !sameTests(savedEntry.tests, requestTests));
   return (
     <header className={s.header}>
       {!embedded && (
@@ -236,6 +243,7 @@ export function FrameHeader({
             modeId={saveCtx.modeId}
             onLoad={(entry) => {
               setRequestVariables(activeId, normalizeRequestVariables(entry.variables));
+              setRequestTests(activeId, entry.tests);
               saveCtx.onLoadSaved(entry);
             }}
             currentId={saveCtx.lastSavedId}
@@ -248,6 +256,7 @@ export function FrameHeader({
             lastSavedId={saveCtx.lastSavedId}
             onSaved={saveCtx.onSaved}
             variables={requestVariables}
+            tests={requestTests}
           />
         </>
       )}

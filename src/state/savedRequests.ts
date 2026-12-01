@@ -33,6 +33,7 @@
 // We strip it on serialize and re-init it as `new Set()` on deserialize.
 
 import { normalizeRequestVariables } from '../engine/variables';
+import { normalizeTests, type TestRule } from '../engine/tests/requestTests';
 import type {
   RetrieveMultipleState,
   RetrieveSingleState,
@@ -169,6 +170,8 @@ export interface SavedRequest {
    * environment's. Never secret. Absent when it has none.
    */
   variables?: { name: string; value: string }[];
+  /** The request's tests (#267). Absent when it has none. */
+  tests?: TestRule[];
 }
 
 /**
@@ -901,11 +904,19 @@ export function parseSavedImport(text: string): {
   return { entries, invalid: raw.length - entries.length, problems };
 }
 
-/** An imported entry's request variables (#227), cleaned; none → the field dropped. */
+/**
+ * An imported entry's request variables (#227) and tests (#267), cleaned;
+ * none → the field dropped. A malformed test never reaches the evaluator.
+ */
 function withCleanVariables(e: SavedRequest): SavedRequest {
-  const { variables, ...rest } = e;
+  const { variables, tests, ...rest } = e;
   const clean = normalizeRequestVariables(variables);
-  return clean.length ? { ...rest, variables: clean } : rest;
+  const cleanTests = normalizeTests(tests);
+  return {
+    ...rest,
+    ...(clean.length ? { variables: clean } : {}),
+    ...(cleanTests.length ? { tests: cleanTests } : {}),
+  };
 }
 
 // ── Hash + dirty detection ────────────────────────────────────────────

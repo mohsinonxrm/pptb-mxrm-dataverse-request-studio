@@ -54,6 +54,7 @@ import type { WriteResultContext } from './results/WriteResultCard';
 import type { ExpandSpec } from '../editors/ExpandEditor';
 import type { OrderbySpec } from '../editors/OrderbyEditor';
 import { copyText } from '../shell/copy';
+import { TestsButton, useRequestTestRun } from '../shell/tests/RequestTests';
 import { ENV } from '../env/environment';
 import { useScopedEntities } from '../host/useScopedEntities';
 import {
@@ -200,6 +201,8 @@ export function ResultsView({
   const [showFilterRow, setShowFilterRow] = useState(false);
   const s = useStudioStyles();
   useAnnounceResult(result);
+  // Request tests (#267): every response, whatever its shape or outcome.
+  const testRun = useRequestTestRun(result);
 
   if (!result) {
     return (
@@ -221,6 +224,8 @@ export function ResultsView({
   // baked into WriteResultCard (412 = "ETag stale" / "precondition failed",
   // 409 = duplicate-detect, etc.), so we fall through and let it render.
   const changeBar = changeTracking && <ChangeTrackingBar {...changeTracking} />;
+  const testsButton = <TestsButton result={result} run={testRun} />;
+  const testsRow = <div style={{ display: 'flex', justifyContent: 'flex-end' }}>{testsButton}</div>;
 
   if (!result.ok && !writeContext) {
     // The notice stays above an error too: after a failed "Run without
@@ -230,6 +235,7 @@ export function ResultsView({
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {notice}
         {changeBar}
+        {testsRow}
         <ErrorState
           result={result}
           method={method}
@@ -243,7 +249,13 @@ export function ResultsView({
   }
 
   // Count only (#272): the body is the number of matching rows.
-  if (typeof result.body === 'number') return <CountResult result={result} count={result.body} />;
+  if (typeof result.body === 'number')
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {testsRow}
+        <CountResult result={result} count={result.body} />
+      </div>
+    );
 
   // 0 rows (#291): the grid's empty state offers the next step.
   const emptyActions = (onEditFilter || onRunWithoutFilter || requestUrl) && (
@@ -306,16 +318,19 @@ export function ResultsView({
       >
         {summary}
         {changeBar}
-        <TabList
-          selectedValue={tab}
-          onTabSelect={(_, d) => setTab(d.value as ResultsTab)}
-          size="small"
-          appearance="subtle"
-        >
-          <Tab value="data">{mode === 'single' ? 'Detail' : 'Grid'}</Tab>
-          <Tab value="json">JSON</Tab>
-          <Tab value="headers">Headers</Tab>
-        </TabList>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <TabList
+            selectedValue={tab}
+            onTabSelect={(_, d) => setTab(d.value as ResultsTab)}
+            size="small"
+            appearance="subtle"
+          >
+            <Tab value="data">{mode === 'single' ? 'Detail' : 'Grid'}</Tab>
+            <Tab value="json">JSON</Tab>
+            <Tab value="headers">Headers</Tab>
+          </TabList>
+          <span style={{ marginLeft: 'auto' }}>{testsButton}</span>
+        </div>
         <div className={s.emptyState}>
           <DocumentSearch20Regular style={{ width: 48, height: 48, opacity: 0.5 }} />
           <Text size={400} weight="semibold">
@@ -356,6 +371,7 @@ export function ResultsView({
           <Tab value="json">JSON</Tab>
           <Tab value="headers">Headers</Tab>
         </TabList>
+        <span style={{ marginLeft: 'auto' }}>{testsButton}</span>
       </div>
 
       {isGrid && (
