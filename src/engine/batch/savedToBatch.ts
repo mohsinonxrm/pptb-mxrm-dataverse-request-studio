@@ -160,6 +160,9 @@ export function snapshotToItems(snap: RequestSnapshot): SnapshotConversion {
       }
       case 'update': {
         const s = deserializeUpdate(snap.state as SerializedUpdateState);
+        // As Execute (#225): a PUT names the column it sets.
+        if (s.method === 'PUT' && !s.putColumn)
+          return { ok: false, reason: 'pick a column for the PUT' };
         return one(s.method, buildUpdate(s).relativeUrl, composePartHeaders(s), buildUpdateBody(s));
       }
       case 'upsert': {
@@ -168,6 +171,10 @@ export function snapshotToItems(snap: RequestSnapshot): SnapshotConversion {
       }
       case 'delete': {
         const s = deserializeDelete(snap.state as SerializedDeleteState);
+        // Clearing one column without a column would delete the whole row,
+        // which Execute never falls back to (#225).
+        if (s.scope.kind === 'single-property' && !s.scope.column)
+          return { ok: false, reason: 'pick a column to clear' };
         return one('DELETE', buildDelete(s).relativeUrl, composePartHeaders(s));
       }
       case 'merge': {

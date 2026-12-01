@@ -87,14 +87,82 @@ imported file holds can execute code.
 - Modes without Results (Batch, the bulk modes, file / image / attachment)
   don't have tests.
 
-## 2. Collection runner (next)
+## 2. Collection runner
 
-- Pick saved requests (or a collection imported by #230, by its name
-  prefix) and their order.
-- One confirmation before the run names the environment and counts the
-  writes (#241), like Batch's.
-- Each request goes as a one-part `$batch` through Batch's converter, so
-  headers can be tested. It runs with its own variables, and set-variable
-  rules feed the next request.
-- The report shows each request's status, time and tests, and a summary run
-  goes to run history.
+### Decisions (owner, 2026-11-30)
+
+| Question | Decision |
+| --- | --- |
+| Where it opens | **Run…** in the Saved library's footer, next to Export and Import. |
+| On a failure | Keep going and report everything; **Stop at the first failure** is an option. |
+| What a run leaves | The last report, for the session, with **Copy report** (Markdown). Nothing goes to run history. |
+
+### The run: `engine/runner/collectionRun.ts`
+
+- The host calls are injected (`RunDeps`: convert, send, the org URL, a
+  connection-changed check), so the run is tested without a host.
+- **For each checked request, in order:**
+  1. Requests the runner can't send (Manage File / Image / Attachment, Bulk
+     Delete / Write, Batch, Execute Multiple) are **skipped**. Those are the
+     modes Batch can't convert (`BATCHABLE_MODES`).
+  2. Its `{{variables}}` resolve as Execute resolves them
+     (`resolveState`): the environment's, then its own, then whatever
+     earlier requests in the run set, which win (an imported collection's
+     file values are each request's own, and chaining must beat them). An
+     undefined one: **not sent**.
+  3. Execute's own refusals run on the resolved request: an id or name that
+     would change the URL's shape (#221), and impersonation it can't send
+     (both headers, the all-zero placeholder; #109). The converter refuses
+     a single-column Delete or a PUT with no column, which would otherwise
+     delete the whole row or fail (#225); Batch gains that too.
+  4. Batch's converter (`convertSnapshot`) builds the parts; `itemToWire`
+     makes each one's wire request (with the environment URL for an
+     associate's absolute `@odata.id`).
+  5. Each part goes as a one-part `$batch` (`sendWire` → `dvHost.rawRequest`
+     → `fromRaw`), so the response has its real status, body and headers.
+     The connection is checked again before every part, so a write never
+     goes to a connection switched to mid-request. Disassociate of several
+     targets sends several parts; the tests run on the last, and an earlier
+     part that failed fails the step.
+  6. Its tests run on the response. The step **passes** when no test fails
+     and, unless a test checks the status (a 404 can be what's expected),
+     the response succeeded.
+  7. "Set a variable" values feed the requests after it, and each is
+     written onto the environment's latest list (`onSet`), so a change made
+     during the run isn't undone.
+- **Stops:** Stop between requests; **Stop at the first failure** after a
+  failed or not-sent request; and a connection change, always. The rest
+  are listed as skipped, with why.
+- **Secrets:** the path a step shows (and Copy report copies) is built again
+  from the request as written when a secret variable is in it, and secret
+  values are masked in messages, so a secret's value never appears.
+- **Known differences from Execute:** the runner sends what Batch sends.
+  - Associate / Disassociate of several targets go as independent parts:
+    not as one change set ("All or nothing"), and Associate doesn't skip
+    targets already linked.
+  - A read's Prefer is the request's own pane (formatted values), not the
+    host's `include-annotations="*"`, so a test on another annotation can
+    differ.
+
+### UI: `editors/CollectionRunner.tsx`
+
+- Lists every saved request of the connection, every mode, oldest first by
+  when each was first saved (`createdAt`, which saving over an entry keeps;
+  a collection import stamps it in the file's order; older entries fall
+  back to `savedAt`), so requests made in order run in order. A filter narrows the list by name (a collection's
+  "Folder / " prefix); **Check all shown**; move up / down. Requests the
+  runner can't send are listed, disabled.
+- A filter narrows the run too: only checked requests it shows run, and
+  the dialog says how many checked ones it hides.
+- A run with writes asks once (`confirmWrite`, like Batch): the
+  environment, "N requests, M of them change data", the word typed on
+  Production with safe mode or above 100 writes. A connection change while
+  it's open: not run.
+- The report fills in as the run goes: each request's status, method and
+  HTTP status, time, tests; details (path, message, each test) open for a
+  failure. A run in progress keeps the dialog open; Stop ends it.
+- Run is held from the click until the run ends, the confirmation
+  included; Stop sits beside Run, not in its place.
+- The report is stamped with the connection it ran on (Copy report names
+  it). The last report, order and checks stay for the session, per
+  connection.

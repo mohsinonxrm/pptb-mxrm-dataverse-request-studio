@@ -13,6 +13,7 @@
 // routing is the caller's responsibility — the dialog just hands back
 // the SavedRequest; the mode decides what to do with `state`.
 
+import { CollectionRunner } from './CollectionRunner';
 import type { TestRule } from '../engine/tests/requestTests';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Globe20Regular } from '@fluentui/react-icons';
@@ -61,6 +62,7 @@ import {
   Checkmark16Filled,
   ArrowDownload16Regular,
   ArrowUpload16Regular,
+  Play16Regular,
   DocumentArrowRight16Regular,
 } from '@fluentui/react-icons';
 import { isEmbedded, saveFileSafe, tbHost } from '../host/pptbBridge';
@@ -473,6 +475,8 @@ export function SavedLibraryButton({ modeId, onLoad, currentId, dirty }: SavedLi
   const [renameDraft, setRenameDraft] = useState('');
   const { saved, rename, remove, health } = useSavedRequests();
   const askConfirm = useConfirm();
+  // The collection runner (#267), opened from the footer's Run….
+  const [runnerOpen, setRunnerOpen] = useState(false);
   // Keeps the popover open while the in-app delete confirm is up: clicks on
   // that dialog land outside the popover and would otherwise dismiss it.
   const confirmingRef = useRef(false);
@@ -536,189 +540,213 @@ export function SavedLibraryButton({ modeId, onLoad, currentId, dirty }: SavedLi
     setRenameId(null);
   };
 
+  // Every saved request of this connection, oldest first (by when each was
+  // first saved; an imported collection in its file's order): what the
+  // runner offers.
+  const runnable = saved
+    .filter((e) => !e.orgScope || e.orgScope === scope)
+    .sort((a, b) => (a.createdAt ?? a.savedAt) - (b.createdAt ?? b.savedAt));
+
   return (
-    <Popover
-      open={open}
-      onOpenChange={(_, d) => {
-        if (!d.open && confirmingRef.current) return;
-        setOpen(d.open);
-        setRenameId(null);
-      }}
-    >
-      <PopoverTrigger disableButtonEnhancement>
-        {/* A description, not a label: the name is the visible "Saved" (#387) */}
-        <Tooltip content="Open saved requests" relationship="description">
-          <Button appearance="subtle" icon={<BookmarkMultiple20Regular />}>
-            Saved
-            {modeCount > 0 && (
-              <Badge appearance="tint" size="small" style={{ marginLeft: 6 }}>
-                {modeCount}
-              </Badge>
-            )}
-          </Button>
-        </Tooltip>
-      </PopoverTrigger>
-      <PopoverSurface style={{ padding: 8 }}>
-        {/* Rendered inside the surface: its portal counts as inside the popover. */}
-        <CrossOrgSavedDialog open={crossOrgOpen} onOpenChange={setCrossOrgOpen} />
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <Caption1
-            style={{ display: 'block', padding: '6px 10px', color: tokens.colorNeutralForeground3 }}
-          >
-            {health.unreadable
-              ? "Saved requests couldn't be read — see below."
-              : list.length === 0
-                ? !allModes && otherModesCount > 0
-                  ? `No saved ${modeName(modeId)} requests · ${otherModesCount} in other modes — turn on All modes to see them.`
-                  : 'No saved requests yet — click Save to create one.'
-                : `${list.length} saved · click to load, hover for rename/delete`}
-          </Caption1>
-          <div style={{ display: 'flex', alignItems: 'center' }}>
-            <Switch
-              label="All modes"
-              checked={allModes}
-              onChange={(_, d) => setAllModes(d.checked)}
-            />
-            <Tooltip content="Saved requests on other connections" relationship="label">
-              <Button
-                appearance="subtle"
-                size="small"
-                icon={<Globe20Regular />}
-                aria-label="Saved requests on other connections"
-                onClick={() => setCrossOrgOpen(true)}
+    <>
+      {runnerOpen && (
+        <CollectionRunner open onClose={() => setRunnerOpen(false)} saved={runnable} />
+      )}
+      <Popover
+        open={open}
+        onOpenChange={(_, d) => {
+          if (!d.open && confirmingRef.current) return;
+          setOpen(d.open);
+          setRenameId(null);
+        }}
+      >
+        <PopoverTrigger disableButtonEnhancement>
+          {/* A description, not a label: the name is the visible "Saved" (#387) */}
+          <Tooltip content="Open saved requests" relationship="description">
+            <Button appearance="subtle" icon={<BookmarkMultiple20Regular />}>
+              Saved
+              {modeCount > 0 && (
+                <Badge appearance="tint" size="small" style={{ marginLeft: 6 }}>
+                  {modeCount}
+                </Badge>
+              )}
+            </Button>
+          </Tooltip>
+        </PopoverTrigger>
+        <PopoverSurface style={{ padding: 8 }}>
+          {/* Rendered inside the surface: its portal counts as inside the popover. */}
+          <CrossOrgSavedDialog open={crossOrgOpen} onOpenChange={setCrossOrgOpen} />
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Caption1
+              style={{
+                display: 'block',
+                padding: '6px 10px',
+                color: tokens.colorNeutralForeground3,
+              }}
+            >
+              {health.unreadable
+                ? "Saved requests couldn't be read — see below."
+                : list.length === 0
+                  ? !allModes && otherModesCount > 0
+                    ? `No saved ${modeName(modeId)} requests · ${otherModesCount} in other modes — turn on All modes to see them.`
+                    : 'No saved requests yet — click Save to create one.'
+                  : `${list.length} saved · click to load, hover for rename/delete`}
+            </Caption1>
+            <div style={{ display: 'flex', alignItems: 'center' }}>
+              <Switch
+                label="All modes"
+                checked={allModes}
+                onChange={(_, d) => setAllModes(d.checked)}
               />
-            </Tooltip>
-          </div>
-        </div>
-        {health.unreadable ? null : list.length === 0 ? (
-          <div className={s.libraryEmpty}>
-            <BookmarkMultiple20Regular style={{ width: 32, height: 32, opacity: 0.4 }} />
-            <div style={{ marginTop: 8 }}>
-              {!allModes && otherModesCount > 0
-                ? 'Nothing saved in this mode.'
-                : 'Nothing here yet.'}
+              <Tooltip content="Saved requests on other connections" relationship="label">
+                <Button
+                  appearance="subtle"
+                  size="small"
+                  icon={<Globe20Regular />}
+                  aria-label="Saved requests on other connections"
+                  onClick={() => setCrossOrgOpen(true)}
+                />
+              </Tooltip>
             </div>
           </div>
-        ) : (
-          <div className={s.libraryList}>
-            {list.map((entry) => {
-              const isCurrent = entry.id === currentId;
-              const isRenaming = entry.id === renameId;
-              const otherMode = entry.modeId !== modeId;
-              return (
-                <div
-                  key={entry.id}
-                  className={mergeClasses(s.libraryRow)}
-                  style={
-                    isCurrent
-                      ? {
-                          borderColor: tokens.colorBrandStroke1,
-                          backgroundColor: tokens.colorBrandBackground2,
-                        }
-                      : otherMode
-                        ? { cursor: 'default' }
-                        : undefined
-                  }
-                  onClick={() => {
-                    if (isRenaming || otherMode) return;
-                    load(entry);
-                  }}
-                >
-                  <Badge
-                    appearance="tint"
-                    color={isCurrent ? 'brand' : 'informative'}
-                    size="small"
-                    style={{
-                      fontFamily: tokens.fontFamilyMonospace,
-                      minWidth: 80,
-                      justifyContent: 'center',
+          {health.unreadable ? null : list.length === 0 ? (
+            <div className={s.libraryEmpty}>
+              <BookmarkMultiple20Regular style={{ width: 32, height: 32, opacity: 0.4 }} />
+              <div style={{ marginTop: 8 }}>
+                {!allModes && otherModesCount > 0
+                  ? 'Nothing saved in this mode.'
+                  : 'Nothing here yet.'}
+              </div>
+            </div>
+          ) : (
+            <div className={s.libraryList}>
+              {list.map((entry) => {
+                const isCurrent = entry.id === currentId;
+                const isRenaming = entry.id === renameId;
+                const otherMode = entry.modeId !== modeId;
+                return (
+                  <div
+                    key={entry.id}
+                    className={mergeClasses(s.libraryRow)}
+                    style={
+                      isCurrent
+                        ? {
+                            borderColor: tokens.colorBrandStroke1,
+                            backgroundColor: tokens.colorBrandBackground2,
+                          }
+                        : otherMode
+                          ? { cursor: 'default' }
+                          : undefined
+                    }
+                    onClick={() => {
+                      if (isRenaming || otherMode) return;
+                      load(entry);
                     }}
                   >
-                    {modeIdShort(entry.modeId)}
-                  </Badge>
-                  <div style={{ minWidth: 0 }}>
-                    {isRenaming ? (
-                      <Input
-                        aria-label={`New name for ${entry.name}`}
-                        value={renameDraft}
-                        onChange={(_, d) => setRenameDraft(d.value)}
-                        size="small"
-                        style={{ width: '100%' }}
-                        onClick={(e) => e.stopPropagation()}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            onCommitRename();
-                          }
-                          if (e.key === 'Escape') {
-                            e.preventDefault();
-                            setRenameId(null);
-                          }
-                        }}
-                        onBlur={onCommitRename}
-                        autoFocus
-                      />
-                    ) : (
-                      <>
-                        <div className={s.libraryRowName}>
-                          {isCurrent && (
-                            <Checkmark16Filled
-                              style={{ color: tokens.colorBrandForeground1, marginRight: 4 }}
-                            />
-                          )}
-                          {entry.name}
-                        </div>
-                        <div className={s.libraryRowMeta}>
-                          {tableNameFromState(entry.state)} · saved {timeAgo(entry.savedAt)}
-                          {otherMode && ` · open ${modeName(entry.modeId)} to load`}
-                        </div>
-                      </>
-                    )}
+                    <Badge
+                      appearance="tint"
+                      color={isCurrent ? 'brand' : 'informative'}
+                      size="small"
+                      style={{
+                        fontFamily: tokens.fontFamilyMonospace,
+                        minWidth: 80,
+                        justifyContent: 'center',
+                      }}
+                    >
+                      {modeIdShort(entry.modeId)}
+                    </Badge>
+                    <div style={{ minWidth: 0 }}>
+                      {isRenaming ? (
+                        <Input
+                          aria-label={`New name for ${entry.name}`}
+                          value={renameDraft}
+                          onChange={(_, d) => setRenameDraft(d.value)}
+                          size="small"
+                          style={{ width: '100%' }}
+                          onClick={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              onCommitRename();
+                            }
+                            if (e.key === 'Escape') {
+                              e.preventDefault();
+                              setRenameId(null);
+                            }
+                          }}
+                          onBlur={onCommitRename}
+                          autoFocus
+                        />
+                      ) : (
+                        <>
+                          <div className={s.libraryRowName}>
+                            {isCurrent && (
+                              <Checkmark16Filled
+                                style={{ color: tokens.colorBrandForeground1, marginRight: 4 }}
+                              />
+                            )}
+                            {entry.name}
+                          </div>
+                          <div className={s.libraryRowMeta}>
+                            {tableNameFromState(entry.state)} · saved {timeAgo(entry.savedAt)}
+                            {otherMode && ` · open ${modeName(entry.modeId)} to load`}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                    <div style={{ display: 'flex', gap: 2, alignItems: 'center' }}>
+                      <Tooltip content="Rename" relationship="label">
+                        <Button
+                          appearance="subtle"
+                          size="small"
+                          icon={<Edit20Regular />}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setRenameId(entry.id);
+                            setRenameDraft(entry.name);
+                          }}
+                          aria-label={`Rename ${entry.name}`}
+                        />
+                      </Tooltip>
+                      <Tooltip content="Delete" relationship="label">
+                        <Button
+                          appearance="subtle"
+                          size="small"
+                          icon={<Delete20Regular />}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            confirmingRef.current = true;
+                            void askConfirm({
+                              title: 'Delete saved request?',
+                              message: `"${entry.name}" will be removed from your saved requests.`,
+                              confirmLabel: 'Delete',
+                              destructive: true,
+                            }).then((ok) => {
+                              confirmingRef.current = false;
+                              if (ok) remove(entry.id);
+                            });
+                          }}
+                          aria-label={`Delete ${entry.name}`}
+                        />
+                      </Tooltip>
+                    </div>
                   </div>
-                  <div style={{ display: 'flex', gap: 2, alignItems: 'center' }}>
-                    <Tooltip content="Rename" relationship="label">
-                      <Button
-                        appearance="subtle"
-                        size="small"
-                        icon={<Edit20Regular />}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setRenameId(entry.id);
-                          setRenameDraft(entry.name);
-                        }}
-                        aria-label={`Rename ${entry.name}`}
-                      />
-                    </Tooltip>
-                    <Tooltip content="Delete" relationship="label">
-                      <Button
-                        appearance="subtle"
-                        size="small"
-                        icon={<Delete20Regular />}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          confirmingRef.current = true;
-                          void askConfirm({
-                            title: 'Delete saved request?',
-                            message: `"${entry.name}" will be removed from your saved requests.`,
-                            confirmLabel: 'Delete',
-                            destructive: true,
-                          }).then((ok) => {
-                            confirmingRef.current = false;
-                            if (ok) remove(entry.id);
-                          });
-                        }}
-                        aria-label={`Delete ${entry.name}`}
-                      />
-                    </Tooltip>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-        <SavedLibraryTransfer visible={list} allModes={allModes} modeId={modeId} />
-      </PopoverSurface>
-    </Popover>
+                );
+              })}
+            </div>
+          )}
+          <SavedLibraryTransfer
+            visible={list}
+            allModes={allModes}
+            modeId={modeId}
+            onRun={() => {
+              setOpen(false);
+              setRunnerOpen(true);
+            }}
+          />
+        </PopoverSurface>
+      </Popover>
+    </>
   );
 }
 
@@ -743,7 +771,10 @@ function SavedLibraryTransfer({
   visible,
   allModes,
   modeId,
+  onRun,
 }: {
+  /** Open the collection runner (#267). */
+  onRun: () => void;
   /** Entries shown in the list (this mode, or every mode with All modes on). */
   visible: SavedRequest[];
   allModes: boolean;
@@ -1012,6 +1043,20 @@ function SavedLibraryTransfer({
         </MessageBar>
       )}
       <div className={s.transferActions}>
+        <Tooltip
+          content="Run saved requests of this connection in order, with their tests"
+          relationship="description"
+        >
+          <Button
+            appearance="subtle"
+            size="small"
+            icon={<Play16Regular />}
+            disabled={busy || saved.length === 0}
+            onClick={onRun}
+          >
+            Run…
+          </Button>
+        </Tooltip>
         <Tooltip
           content="Save every saved request for this connection (all modes) to a JSON file"
           relationship="description"

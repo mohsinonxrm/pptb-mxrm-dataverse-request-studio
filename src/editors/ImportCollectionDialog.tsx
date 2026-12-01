@@ -229,6 +229,8 @@ export function ImportCollectionDialog({
       name: savedNames.get(e.index) ?? e.name,
       orgScope: scope,
       savedAt: now - i,
+      // The runner runs oldest first (#267): the file's order.
+      createdAt: now + i,
       schemaVersion: SAVED_SCHEMA_VERSION,
     }));
     const r = importEntries(entries);

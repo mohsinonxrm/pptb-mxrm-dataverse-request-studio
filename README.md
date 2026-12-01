@@ -251,6 +251,8 @@ has C# / HTTP / Python / PPTB.
 - **Request tests** — checks on the status, time, body or headers of every
   response, saved with the request, and rules that set a variable from the
   response for the next request.
+- **Collection runner** — run saved requests in order with their tests, and
+  get a pass / fail report.
 - **Results** — CSV export (formulas neutralised for spreadsheets), JSON
   export, Copy as TSV, and response-size hints.
 - **Accessibility** — labelled inputs, readable badges and live-region
