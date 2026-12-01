@@ -134,7 +134,39 @@ Three pieces, each its own PR into `dev`:
 - Headers go to both, impersonation included: the dialog says the user must
   exist in both.
 
-## 3. Before / after for writes (after that)
-- For Update and Upsert, optionally GET the row (the columns the body sets)
-  before sending and again after, and show both in `ResponseCompare`.
-- This is the "best-effort GET" the Update path never did.
+## 3. Before and after (Update, Upsert)
+
+### Decisions (owner, 2026-11-29)
+| Question | Decision |
+| --- | --- |
+| How it's switched on | An option in the request (sidebar → Compare → Before and after), off by default, saved with the request. |
+| Columns | The whole row, so side effects (plug-ins, workflows, rollups, `modifiedon`) show too. Annotations hidden by default, as everywhere. |
+
+### How
+- `UpdateState` / `UpsertState` get `beforeAfter?: boolean`. Off is no field
+  at all (`on || undefined`), so a save made before it existed hashes the
+  same and doesn't turn dirty.
+- `runtime.readRow(path)` (`executeReadRow`): one GET of the whole row with
+  no headers (no consent prompt), handled like Retrieve Single; a missing
+  row is a 404.
+- Execute, when it's on: read the row, send, and if the write succeeded read
+  it again. Update reads `/<set>(<id>)` (PATCH and PUT); Upsert reads its own
+  key path (GUID or alternate key), so an alternate-key upsert that creates
+  the row finds it after.
+- The reads sit inside Execute, after the write confirmation and inside the
+  URL bar's re-entry guard. A failed read never stops the write.
+- Results shows `BeforeAfter` under the write's result card
+  (`ResultsView.afterWriteCard`): `ResponseCompare` of Before vs After, by
+  column. No row before (an upsert that created it) compares `{}` with the
+  row's columns that have a value (a new row's ~170 empty columns as
+  "— → null" said nothing), with no status-change badge. A failed write isn't
+  read again, and says so.
+- The row path comes from the resolved request (`sent`), so a secret
+  `{{variable}}` in the id or key reads the row that's written.
+- The before read takes time, so the write is sent only if the connection
+  is still the one the URL bar confirmed; otherwise "Not sent".
+- Results opens as soon as the write answers; the after read fills in.
+- Batch and collection export ignore the option: it belongs to a single
+  Update or Upsert.
+- The reads run as the signed-in user, not the request's impersonated
+  caller, as the option's pane says.

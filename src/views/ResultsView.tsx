@@ -98,6 +98,7 @@ export function ResultsView({
   onContinueLoadMore,
   onDismissLoadMoreNotice,
   writeContext,
+  afterWriteCard,
   preferredColumnOrder,
   method = 'GET',
   onEditFilter,
@@ -147,6 +148,8 @@ export function ResultsView({
    * still get a meaningful confirmation card this way.
    */
   writeContext?: WriteResultContext;
+  /** Shown under the write's result card: Before and after (#231). */
+  afterWriteCard?: React.ReactNode;
   /**
    * Column-order hint forwarded to ResultsGrid. Modes whose projection
    * isn't expressed via $select (Predefined Query reads from layoutxml)
@@ -432,6 +435,7 @@ export function ResultsView({
             writeContext ? (
               <Suspense fallback={<Spinner size="small" label="Loading the result…" />}>
                 <WriteResultCard result={result} ctx={writeContext} />
+                {afterWriteCard}
               </Suspense>
             ) : (
               <DetailPane body={result.body} table={table ?? ''} />

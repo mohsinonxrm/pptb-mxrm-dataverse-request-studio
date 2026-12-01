@@ -267,6 +267,13 @@ export interface UpdateState {
   /** Custom-business-logic + Power-Automate bypass options. */
   bypass: BypassOptions;
 
+  /**
+   * Before and after (#231): read the row just before sending and again just
+   * after, and compare them in Results. Absent (off) unless switched on, so
+   * saves made before it existed are unchanged.
+   */
+  beforeAfter?: boolean;
+
   /** Tracks which clauses were edited since the last execute. */
   dirty: Set<string>;
 }
@@ -330,6 +337,13 @@ export interface UpsertState {
 
   /** Custom-business-logic + Power-Automate bypass options. */
   bypass: BypassOptions;
+
+  /**
+   * Before and after (#231): read the row just before sending and again just
+   * after, and compare them in Results. Absent (off) unless switched on, so
+   * saves made before it existed are unchanged.
+   */
+  beforeAfter?: boolean;
 
   dirty: Set<string>;
 }

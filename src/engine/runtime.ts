@@ -9,6 +9,7 @@
 import {
   executeRetrieveMultiple as liveRetrieveMultiple,
   executeRetrieveSingle as liveRetrieveSingle,
+  executeReadRow as liveReadRow,
   executeNextLink as liveNextLink,
   executeAbsoluteUrl as liveAbsoluteUrl,
   executePredefined as livePredefined,
@@ -97,6 +98,8 @@ export const runtime = neverThrow({
   ) => liveRetrieveSingle(s, headers, target),
   nextLink: (s: RetrieveNextLinkState, headers?: Record<string, string>) =>
     liveNextLink(s, headers),
+  // Before and after (#231): one whole row, read as is.
+  readRow: (path: string) => liveReadRow(path),
   absoluteUrl: (
     url: string,
     maxpagesize?: number | null,

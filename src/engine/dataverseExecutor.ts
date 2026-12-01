@@ -750,6 +750,27 @@ export async function executeRetrieveSingle(
   return ok(row ? 200 : 404, row, res.ms);
 }
 
+/**
+ * Read one whole row by its path (`/accounts(<id>)`, or an alternate key),
+ * for Before and after (#231): no headers, so no consent prompt, and the
+ * same row handling as Retrieve Single. A missing row is a failed 404.
+ */
+export async function executeReadRow(path: string): Promise<ExecResult> {
+  const res = await timed(() => dvHost.queryData(path));
+  if (isExecResult(res)) return res;
+  // Some host builds wrap a single row as `{ value: <row> }` (see Update's
+  // original-row fetch): unwrap that, and only that.
+  const raw = res.value as unknown;
+  const wrapped =
+    raw && typeof raw === 'object' && !Array.isArray(raw) && Object.keys(raw).join() === 'value'
+      ? (raw as { value: unknown }).value
+      : raw;
+  const v = wrapped;
+  const row = Array.isArray(v) ? (v[0] ?? null) : v && typeof v === 'object' ? v : null;
+  if (!row) return mapError({ statusCode: 404, message: 'No row was returned.' }, res.ms);
+  return ok(200, row, res.ms);
+}
+
 export async function executeNextLink(
   s: RetrieveNextLinkState,
   composed?: Record<string, string>,
