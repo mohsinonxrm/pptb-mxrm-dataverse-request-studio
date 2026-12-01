@@ -31,12 +31,15 @@ import {
   ShieldLock20Regular,
   ShieldLock20Filled,
   Warning20Filled,
+  BranchCompare20Regular,
+  BranchCompare20Filled,
 } from '@fluentui/react-icons';
 import { Sidebar } from '../shell/Sidebar';
 import { MainTabs, type MainTab } from '../shell/MainTabs';
 import { UrlBar } from '../shell/UrlBar';
 import { ModeShell } from '../shell/ModeShell';
 import { notify } from '../shell/dialogs';
+import { getSession } from '../host/pptbBridge';
 import { TargetEditor } from '../editors/TargetEditor';
 import { SelectEditor } from '../editors/SelectEditor';
 import { FieldSetEditor } from '../editors/FieldSetEditor';
@@ -49,6 +52,8 @@ import { disabledReasonFromAdvisories, type Advisory } from '../primitives/advis
 import { PreconditionEditor, etagProblem } from '../editors/PreconditionEditor';
 import { CodeView } from '../views/CodeView';
 import { ResultsView } from '../views/ResultsView';
+import { BeforeAfterPane } from '../editors/BeforeAfterPane';
+import { BeforeAfter, type BeforeAfterRun } from '../shell/compare/BeforeAfter';
 import { writeResultName } from '../views/results/writeResultName';
 import { findTable } from '../metadata/metadata';
 import { findRequestType } from '../registry/requestTypes';
@@ -100,7 +105,8 @@ type RootClauseId =
   | 'prefer'
   | 'returnselect'
   | 'headers'
-  | 'bypass';
+  | 'bypass'
+  | 'beforeafter';
 
 export function UpsertMode({ themeMode }: { themeMode: ThemeMode }) {
   const type = findRequestType('upsert');
@@ -122,6 +128,8 @@ export function UpsertMode({ themeMode }: { themeMode: ThemeMode }) {
   const [activePath, setActivePath] = useState<string>('target');
   const [tab, setTab] = useState<MainTab>('builder');
   const [result, setResult] = useState<ExecResult | null>(null);
+  // Before and after (#231): this run's reads, when switched on.
+  const [beforeAfter, setBeforeAfter] = useState<BeforeAfterRun | null>(null);
   // Whether the request that produced `result` asked for return=representation.
   const [sentReturnRep, setSentReturnRep] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -214,11 +222,41 @@ export function UpsertMode({ themeMode }: { themeMode: ThemeMode }) {
 
   const onExecute = async () => {
     setLoading(true);
+    // Before and after (#231): the whole row, by its GUID or alternate key,
+    // read around the upsert. No row before is an upsert that creates it.
+    // Built from `sent`: the URL bar's `built` keeps a secret {{variable}} as
+    // written, which would read a row that isn't the one written.
+    const rowPath = sent.beforeAfter
+      ? buildUpsert(sent).relativeNoBase.split('?')[0] || null
+      : null;
+    const confirmedEnv = getSession().environmentUrl;
+    setBeforeAfter(rowPath ? { before: null, after: null } : null);
+    const before = rowPath ? await runtime.readRow(rowPath) : null;
+    // The read takes time: send only to the environment the user confirmed
+    // (the URL bar checked it just before calling this).
+    if (rowPath && getSession().environmentUrl !== confirmedEnv) {
+      setBeforeAfter(null);
+      setLoading(false);
+      notify(
+        'The connection changed while the row was being read. Send again to confirm the new target.',
+        { title: 'Not sent' },
+      );
+      return;
+    }
     const res = await runtime.upsert(sent, headerItemsToObject(composeHeaderItems(sent), null));
     setResult(res);
     setSentReturnRep(state.prefer.returnRepresentation);
-    setLoading(false);
+    // The outcome shows now; the after read fills in under it.
     setTab('results');
+    if (rowPath && before) {
+      setBeforeAfter({
+        before,
+        after: null,
+        ...(res.ok ? {} : { skipped: 'The upsert failed, so the row wasn’t read again.' }),
+      });
+      if (res.ok) setBeforeAfter({ before, after: await runtime.readRow(rowPath) });
+    }
+    setLoading(false);
     setRecents(
       addRun({
         body: res.body,
@@ -500,6 +538,22 @@ export function UpsertMode({ themeMode }: { themeMode: ThemeMode }) {
       ],
     },
     {
+      id: 'beforeafter',
+      label: 'Compare',
+      meta: state.beforeAfter ? 'before and after' : 'off',
+      items: [
+        {
+          id: 'beforeafter',
+          icon: BranchCompare20Regular,
+          iconFilled: BranchCompare20Filled,
+          label: 'Before and after',
+          badge: state.beforeAfter ? 'on' : null,
+          badgeAppearance: 'ghost' as const,
+          dirty: state.dirty.has('beforeafter'),
+        },
+      ],
+    },
+    {
       id: 'headers',
       label: 'Headers',
       meta: `${state.headers.filter((h) => h.enabled).length} active`,
@@ -637,6 +691,16 @@ export function UpsertMode({ themeMode }: { themeMode: ThemeMode }) {
         />
       );
       break;
+    case 'beforeafter':
+      pane = (
+        <BeforeAfterPane
+          checked={!!state.beforeAfter}
+          // Off is no field at all, so a save made before it existed stays clean.
+          onChange={(on) => set('beforeAfter', on || undefined, 'beforeafter')}
+          group="write"
+        />
+      );
+      break;
     case 'headers':
       pane = (
         <HeadersEditor
@@ -721,6 +785,7 @@ export function UpsertMode({ themeMode }: { themeMode: ThemeMode }) {
               recordName: writeResultName(tbl?.primaryName, result?.body, shown.fieldValues),
               returnRepresentation: sentReturnRep,
             }}
+            afterWriteCard={beforeAfter && <BeforeAfter run={beforeAfter} />}
             // An alternate-key upsert's response carries the row's ETag
             // (#225): offer it as the next Send's If-Match.
             onUseEtag={(etag) => set('concurrency', { kind: 'etag', etag }, 'precondition')}

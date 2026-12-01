@@ -28,6 +28,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   first and names both environments. The request is built from the primary's
   metadata; the responses aren't added to Recent runs.
 
+- **Before and after** ([#231]). Update and Upsert have a **Before and
+  after** option (off by default, saved with the request). With it on,
+  Execute reads the whole row, sends the request, then reads the row again,
+  and Results lists every column that changed, including ones a plug-in,
+  workflow or rollup changed. An upsert that creates the row lists the
+  columns it set. The reads run as you, without the request's headers, and a
+  failed read never stops the request.
+
 - **Request variables** ([#227]). Write `{{name}}` in a record id (By GUID),
   a text field, a filter value, an alternate-key value, a header, a Batch item
   or the JSON body, and set its value in **Variables** (More actions →

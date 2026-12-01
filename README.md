@@ -246,6 +246,8 @@ has C# / HTTP / Python / PPTB.
   launches DRS, and **Run on both** sends the request to each and compares
   the responses. Writes (Create, Execute Action, Execute Workflow) ask first,
   naming both environments.
+- **Before and after** — Update and Upsert can read the row before and after
+  sending, and show every column that changed, plug-ins' changes included.
 - **Results** — CSV export (formulas neutralised for spreadsheets), JSON
   export, Copy as TSV, and response-size hints.
 - **Accessibility** — labelled inputs, readable badges and live-region
