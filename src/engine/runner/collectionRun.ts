@@ -374,7 +374,9 @@ export function reportMarkdown(report: RunReport, environment: string): string {
   ];
   report.steps.forEach((step, i) => {
     const t = tally(step.outcomes);
-    const cell = (v: string) => v.replace(/\|/g, '\\|').replace(/\n/g, ' ');
+    // Backslashes first, so a name ending in `\` can't swallow the `|` after it.
+    const cell = (v: string) =>
+      v.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
     lines.push(
       `| ${i + 1} | ${cell(step.name)} | ${STATUS_TEXT[step.status]} | ${step.result ? step.result.status : '—'} | ${step.ms} ms | ${
         step.outcomes.length ? `${t.pass}/${step.outcomes.length}` : '—'

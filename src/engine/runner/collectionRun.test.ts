@@ -198,14 +198,19 @@ describe('runCollection', () => {
   it('summarizes, and reports as Markdown with escaped cells', async () => {
     const { d } = deps(() => ok(200, {}));
     const report = await runCollection(
-      [{ ...entry('1', 'retrieve-single', 'a'), name: 'A | B' }],
+      [
+        { ...entry('1', 'retrieve-single', 'a'), name: 'A | B' },
+        { ...entry('2', 'retrieve-single', 'b'), name: 'C\\' },
+      ],
       { variables: [], stopOnFailure: false },
       d,
     );
-    expect(summarize(report)).toMatchObject({ pass: 1, fail: 0 });
+    expect(summarize(report)).toMatchObject({ pass: 2, fail: 0 });
     const md = reportMarkdown(report, 'Dev');
     expect(md).toContain('# Collection run — Dev');
     expect(md).toContain('A \\| B');
+    // A trailing backslash is escaped, so it can't escape the cell's `|`.
+    expect(md).toContain('| C\\\\ | Passed |');
   });
 });
 
