@@ -167,6 +167,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 🐛 Fixed
 
+- **Opening a recent run in Execute Action or Execute Function** ([#459]).
+  It loads the run asynchronously (it looks up the action first), and the
+  saved request Save was targeting was put back before the load finished,
+  so the load then pointed Save at the run instead. Save keeps targeting
+  the saved request now.
+
 - **Loading a saved request the mode refuses** ([#456]). A saved request
   whose table or action this environment doesn't have is refused, and the
   current request stays, but its own variables and tests had already been
@@ -221,6 +227,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#231]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/231
 [#267]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/267
 [#456]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/456
+[#459]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/459
 [#233]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/233
 [#429]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/429
 [#431]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/431

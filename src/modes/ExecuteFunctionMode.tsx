@@ -286,12 +286,16 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
   // Recent runs (#2) — restore a run's snapshot through the same loader as
   // the Saved library, but keep the current save baseline: a run isn't a
   // saved entry, so Save keeps targeting whatever it targeted before.
-  const onRecentClick = (run: RecentRun) => {
+  // The load is async (it resolves the action first), so the baseline is put
+  // back once it's done; restored straight away, the load's own
+  // `setLastSavedId(run.id)` landed after it (#459). A refused or overtaken
+  // load changed nothing, so there's nothing to put back.
+  const onRecentClick = async (run: RecentRun) => {
     const entry = recentRunAsSavedEntry(run, 'exec-function');
     if (!entry) return;
     const keepId = lastSavedId;
     const keepHash = lastSavedHash;
-    onLoadSaved(entry);
+    if ((await onLoadSaved(entry)) === false) return;
     setLastSavedId(keepId);
     setLastSavedHash(keepHash);
   };
