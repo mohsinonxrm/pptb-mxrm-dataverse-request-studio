@@ -172,6 +172,13 @@ export interface SavedRequest {
   variables?: { name: string; value: string }[];
   /** The request's tests (#267). Absent when it has none. */
   tests?: TestRule[];
+  /**
+   * When it was first saved (#267): unlike `savedAt`, saving over it keeps
+   * it, so the collection runner can run requests in the order they were
+   * made. A collection import stamps it in the file's order. Absent on
+   * entries saved before it existed (`savedAt` stands in).
+   */
+  createdAt?: number;
 }
 
 /**

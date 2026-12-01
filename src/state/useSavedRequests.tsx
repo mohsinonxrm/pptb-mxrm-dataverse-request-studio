@@ -248,6 +248,9 @@ export function useSavedRequests(): UseSavedRequestsApi {
         schemaVersion: SAVED_SCHEMA_VERSION,
       };
       const idx = list.findIndex((e) => e.id === entry.id);
+      // First-saved time (#267): kept when saving over an entry.
+      entry.createdAt =
+        entry.createdAt ?? (idx >= 0 ? (list[idx].createdAt ?? list[idx].savedAt) : entry.savedAt);
       let next: SavedRequest[];
       if (idx >= 0) {
         next = [...list];

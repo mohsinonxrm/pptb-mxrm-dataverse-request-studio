@@ -45,6 +45,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the request and carried by the library's export and import. No scripts
   run: tests are declarative.
 
+- **Collection runner** ([#267]). **Run…** in the Saved library runs the
+  requests you check, in the order shown (oldest first, as they were made;
+  an imported collection in its file's order), with their tests: each goes as a one-part `$batch`, so its response
+  headers can be tested too, and a value a request sets with **Set a
+  variable** is used by the requests after it. A run that changes data asks
+  once first, naming the environment. **Stop at the first failure** is an
+  option; the report lists each request's status, time and tests, stays for
+  the session, and **Copy report** copies it as Markdown.
+
 - **Request variables** ([#227]). Write `{{name}}` in a record id (By GUID),
   a text field, a filter value, an alternate-key value, a header, a Batch item
   or the JSON body, and set its value in **Variables** (More actions →
