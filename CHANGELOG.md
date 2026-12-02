@@ -210,6 +210,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 🔧 Internal
 
+- **Development dependencies with security advisories updated.**
+  typescript-eslint 8.74.0, which brings minimatch 11 (GHSA-g3hv-75wg-m249,
+  Dependabot alert 37), cross-spawn 7.1.2 (GHSA-ghv9-86vm-4v8m) and tar 7.5.21
+  (outside GHSA-25mm-r35j-6hgm's range). They're lint and release tooling: the
+  published package doesn't change.
+
 - **Old betas and support releases keep their own ToolBox README** ([#446]).
   `configurations.readmeUrl` now reads the branch the version is released
   from: `release/X.Y` for a beta, `support/X.Y` for a support release
