@@ -1,10 +1,13 @@
 #!/usr/bin/env node
-// Writes assets/badges/*.svg from package.json (`npm run badges`, #373), and points the
-// README's badge lines and package.json's `configurations.readmeUrl` at the version's tag (#435).
+// Writes assets/badges/*.svg from package.json (`npm run badges`, #373), points the README's badge
+// lines at the version's tag, and sets package.json's `configurations.readmeUrl` for the version
+// (#435): `npm run badges -- --support` for a support release, automatic on its support/X.Y
+// branch (#446).
 // Run it after changing the version or a badge's dependency; check-release.mjs fails when any of
 // them is out of date.
+import { execSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { badgeMarkdown, badges, readmeUrlFor, repositoryOf } from './badges.mjs';
+import { badgeMarkdown, badges, readmeUrlFor, repositoryOf, supportBranchOf } from './badges.mjs';
 
 const pkgText = readFileSync('package.json', 'utf8');
 const pkg = JSON.parse(pkgText);
@@ -29,8 +32,17 @@ badges(pkg).forEach(({ file }, i) => {
 writeFileSync('README.md', readme);
 console.log('README.md badge lines');
 
-// package.json: only the readmeUrl value changes, so the file keeps its formatting
-const readmeUrl = readmeUrlFor(pkg);
+// package.json: only the readmeUrl value changes, so the file keeps its formatting. A support
+// release reads its README from support/X.Y: with --support, or when run on that branch (#446).
+const currentBranch = () => {
+  try {
+    return execSync('git rev-parse --abbrev-ref HEAD', { encoding: 'utf8' }).trim();
+  } catch {
+    return undefined;
+  }
+};
+const support = process.argv.includes('--support') || currentBranch() === supportBranchOf(pkg);
+const readmeUrl = readmeUrlFor(pkg, { support });
 const nextPkg = pkgText.replace(/("readmeUrl":\s*)"[^"]*"/, `$1${JSON.stringify(readmeUrl)}`);
 if (nextPkg !== pkgText) writeFileSync('package.json', nextPkg);
 console.log(`package.json readmeUrl → ${readmeUrl}`);
