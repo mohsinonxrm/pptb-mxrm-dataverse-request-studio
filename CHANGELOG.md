@@ -248,6 +248,74 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#429]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/429
 [#431]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/431
 
+## [1.7.0] - 2026-12-01
+
+A guided builder. Each request type says what it does and opens on its first
+step ([#289], [#297]). Results get a summary line, a Columns menu and Open in
+Dataverse ([#290], [#292], [#293]). The advisory chip says what to fix, and a
+blocked Execute opens it ([#295]). One badge rule applies in every mode
+([#296]), choosing a scope is one step ([#397]), and the header shows the
+saved request's name ([#298]).
+
+It was iterated through `1.7.0-beta.1` and `1.7.0-beta.2` (detailed below);
+each tag was checked in Power Platform ToolBox 1.2.8 against a live
+environment first.
+
+It needs **Power Platform ToolBox 1.2.8 or later** ([#408]).
+
+### ✨ Added
+
+- **Each request type says what it does, and opens on its first step**
+  ([#289], [#297]).
+- **A summary line at the top of Results** ([#290]), a **Columns** menu
+  ([#292]) and **Open in Dataverse** for a returned record ([#293]).
+- **The advisory chip says what to fix, and a blocked Execute opens it**
+  ([#295]).
+- **The header shows the saved request's name**, with an **Unsaved** tag
+  ([#298]).
+
+### 🔄 Changed
+
+- **Power Platform ToolBox 1.2.8 or later is required** ([#408]).
+- **One sidebar badge rule in every mode** ([#296]), **clearer pane names**
+  ([#301]) and **choosing a scope is one step** ([#397]).
+
+### 🐛 Fixed since 1.6.0
+
+The fixes from a review of this work ([#413]–[#422]), listed under
+`1.7.0-beta.1` below, and each version's README showing its own badges
+([#435]), under `1.7.0-beta.2`.
+
+### ⚠️ Known issues
+
+- **`$batch` continue-on-error:** ToolBox's `$batch` response parser fails when
+  a failed request is followed by more requests. DRS explains it and suggests
+  putting requests that might fail last ([#198]).
+- **Execute modes on very large environments:** a `$metadata` document over
+  16 MB can't load on ToolBox versions without
+  [PowerPlatformToolBox/desktop-app#737](https://github.com/PowerPlatformToolBox/desktop-app/pull/737);
+  DRS explains the limit ([#79]).
+- **Binary modes** (file / image / attachment) compose the request and its
+  code, but Execute returns 501 because ToolBox doesn't expose those
+  operations.
+
+[#79]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/79
+[#198]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/198
+[#289]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/289
+[#290]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/290
+[#292]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/292
+[#293]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/293
+[#295]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/295
+[#296]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/296
+[#297]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/297
+[#298]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/298
+[#301]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/301
+[#397]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/397
+[#408]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/408
+[#413]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/413
+[#422]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/422
+[#435]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/435
+
 ## [1.7.0-beta.2] - 2026-11-21
 
 The second 1.7.0 beta. The app is the same as 1.7.0-beta.1; the README on npm
