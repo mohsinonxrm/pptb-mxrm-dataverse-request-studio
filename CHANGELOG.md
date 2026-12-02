@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.0-beta.1] - 2026-12-01
+
+The first 1.8.0 beta: requests you can reuse and check. It adds `{{variables}}`
+per environment and per request ([#227]), request tests and a collection runner
+([#267]), and importing Postman, Insomnia and Bruno collections ([#230]). You can
+compare two runs, run a request on a second connection, or see a row before and
+after a write ([#231]). Update one column, clear a column and Upsert by
+alternate key now run, with their response headers ([#225]). The Code tab adds
+C# SDK and PowerShell code ([#232]), and Retrieve Multiple adds change tracking
+([#233]).
+
+Still a **prerelease** on the npm `beta` tag, with the gold Insider icon.
+It needs **Power Platform ToolBox 1.2.8 or later**. When ToolBox launches DRS it
+now offers a second connection slot. The second connection is optional: pick
+only the primary to work as before.
+
 ### ✨ Added
 
 - **Compare runs** ([#231]). Once a mode has two runs from this session,
