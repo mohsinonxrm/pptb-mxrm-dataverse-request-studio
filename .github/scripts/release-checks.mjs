@@ -4,7 +4,7 @@
 // section. Used by check-release.mjs; pure functions, so they're unit tested
 // (release-checks.test.mjs). Ported from FetchXML Studio.
 
-import { badgeMarkdown, badges, readmeUrlFor } from './badges.mjs';
+import { badgeMarkdown, badges, readmeUrlFor, supportBranchOf } from './badges.mjs';
 
 /** X.Y.Z, X.Y.Z-beta.N or X.Y.Z-rc.N: the shapes release.yml publishes */
 export const VERSION_PATTERN =
@@ -34,10 +34,11 @@ const isIsoDate = (date) =>
 
 /**
  * Problems with the release metadata, or [] when it's consistent.
- * @param {{ pkg: any, lock: any, changelog: string, readme: string, badgeFiles: Record<string, string | undefined> }} files
- *   badgeFiles: assets/badges/<file> contents by file name (undefined when missing)
+ * @param {{ pkg: any, lock: any, changelog: string, readme: string, badgeFiles: Record<string, string | undefined>, branch?: string }} files
+ *   badgeFiles: assets/badges/<file> contents by file name (undefined when missing); branch: the
+ *   branch being checked or merged into, when known (it decides a stable release's readmeUrl, #446)
  */
-export function checkReleaseFiles({ pkg, lock, changelog, readme, badgeFiles }) {
+export function checkReleaseFiles({ pkg, lock, changelog, readme, badgeFiles, branch }) {
   const problems = [];
   const version = pkg.version;
   if (!VERSION_PATTERN.test(version ?? '')) {
@@ -85,11 +86,22 @@ export function checkReleaseFiles({ pkg, lock, changelog, readme, badgeFiles }) 
   if (stale.length > 0) {
     problems.push(`assets/badges/ is out of date (${stale.join(', ')}): run \`npm run badges\`.`);
   }
-  // PPTB's details page reads configurations.readmeUrl: this version's README, at its tag (#435)
-  const readmeUrl = readmeUrlFor(pkg);
-  if (pkg.configurations?.readmeUrl !== readmeUrl) {
+  // PPTB's details page reads configurations.readmeUrl: this version's README (#435). A stable
+  // release reads main, or support/X.Y for a support release (#446); on those branches only their
+  // own is right, elsewhere (a feature branch, a tag build) either is.
+  const onMain = readmeUrlFor(pkg);
+  const onSupport = readmeUrlFor(pkg, { support: true });
+  const accepted = isPrerelease(version ?? '')
+    ? [onMain]
+    : branch === supportBranchOf(pkg)
+      ? [onSupport]
+      : branch === 'main'
+        ? [onMain]
+        : [onMain, onSupport];
+  if (!accepted.includes(pkg.configurations?.readmeUrl)) {
     problems.push(
-      `package.json configurations.readmeUrl isn't ${readmeUrl}: run \`npm run badges\`.`,
+      `package.json configurations.readmeUrl isn't ${accepted.join(' or ')}: run \`npm run badges\`` +
+        ` (with \`-- --support\` for a support release).`,
     );
   }
   // Each badge on a line of its own: an image inside a link shows as raw Markdown in PPTB (#412)

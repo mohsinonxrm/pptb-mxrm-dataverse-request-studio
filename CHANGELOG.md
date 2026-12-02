@@ -210,6 +210,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 🔧 Internal
 
+- **Old betas and support releases keep their own ToolBox README** ([#446]).
+  `configurations.readmeUrl` now reads the branch the version is released
+  from: `release/X.Y` for a beta, `support/X.Y` for a support release
+  (`npm run badges -- --support`, automatic on that branch), `main`
+  otherwise. Release and support branches are kept, frozen, after their line
+  moves on (RELEASING.md), so those links keep working. The release check
+  knows the branch a PR targets: on `main` or `support/X.Y` only that
+  branch's `readmeUrl` passes.
+
 - **Groundwork for sending requests ToolBox's typed calls can't** ([#225]).
   The host bridge can now send one request as a one-part `$batch` and return
   Dataverse's real status, the operation's response headers and its body.
@@ -228,6 +237,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#267]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/267
 [#456]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/456
 [#459]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/459
+[#446]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/446
 [#233]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/233
 [#429]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/429
 [#431]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/431

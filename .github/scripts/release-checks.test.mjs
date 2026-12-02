@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { badgeMarkdown, badges, badgeSvg, badgeUrl, readmeUrlFor } from './badges.mjs';
+import {
+  badgeMarkdown,
+  badges,
+  badgeSvg,
+  badgeUrl,
+  readmeRef,
+  readmeUrlFor,
+  releaseBranchOf,
+  supportBranchOf,
+} from './badges.mjs';
 import {
   changelogSections,
   checkReleaseFiles,
@@ -228,6 +237,51 @@ describe('badges', () => {
     expect(() => badgeUrl({ ...pkg, repository: 'https://example.com/x' }, 'a.svg')).toThrow(
       /isn't a GitHub repository/,
     );
+  });
+});
+
+describe('support releases and kept branches (#446)', () => {
+  const at = (version) => ({ ...pkg, version });
+  it("reads a support release's README from its support branch", () => {
+    expect(supportBranchOf(at('1.6.3'))).toBe('support/1.6');
+    expect(releaseBranchOf(at('1.7.0-beta.1'))).toBe('release/1.7');
+    expect(readmeRef(at('1.6.3'), { support: true })).toBe('refs/heads/support/1.6');
+    expect(readmeRef(at('1.6.3'))).toBe('refs/heads/main');
+    // A prerelease always reads its release branch
+    expect(readmeRef(at('1.7.0-beta.1'), { support: true })).toBe('refs/heads/release/1.7');
+  });
+
+  it('on main or support/X.Y, a stable release must point readmeUrl at that branch; elsewhere either', () => {
+    const stable = (ref) => {
+      const p = {
+        ...pkg,
+        version: '1.6.3',
+        configurations: {
+          readmeUrl: `https://raw.githubusercontent.com/owner/tool/${ref}/README.md`,
+        },
+      };
+      const files = {
+        pkg: p,
+        lock: { version: '1.6.3', packages: { '': { version: '1.6.3' } } },
+        changelog: '# Changelog\n\n## [Unreleased]\n\n## [1.6.3] - 2026-12-01\n\n- **A fix.**\n',
+        readme: readmeFor(p),
+        badgeFiles: badgeFilesFor(p),
+      };
+      return (branch) => checkReleaseFiles({ ...files, branch });
+    };
+    const onSupport = stable('refs/heads/support/1.6');
+    const onMain = stable('refs/heads/main');
+    expect(onSupport('support/1.6')).toEqual([]);
+    expect(onSupport(undefined)).toEqual([]);
+    expect(onSupport('dev')).toEqual([]);
+    expect(onSupport('main').join(' ')).toMatch(/readmeUrl isn't .*refs\/heads\/main\/README\.md/);
+    expect(onMain('main')).toEqual([]);
+    expect(onMain(undefined)).toEqual([]);
+    expect(onMain('support/1.6').join(' ')).toMatch(
+      /readmeUrl isn't .*refs\/heads\/support\/1\.6\/README\.md: run `npm run badges` \(with `-- --support` for a support release\)/,
+    );
+    // Another line's support branch doesn't make it a support release
+    expect(onMain('support/1.5')).toEqual([]);
   });
 });
 

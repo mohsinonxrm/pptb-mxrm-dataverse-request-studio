@@ -178,7 +178,8 @@ Before promoting a beta to `latest`:
    ```
 
 4. Run *After every release*, and smoke-test the published package.
-5. Merge `main` into `dev` (PR, merge commit), then delete `release/1.5`.
+5. Merge `main` into `dev` (PR, merge commit). **Keep `release/1.5`**, frozen (no new
+   commits): every 1.5 beta's `readmeUrl` reads its README from it (#446).
 
 ## Hotfixes (to the current stable release)
 
@@ -249,8 +250,11 @@ release's own steps above.
   brings it up to the current release process: `.github/workflows/` and `.github/scripts/`
   from `main`, the `badges` script in `package.json`, and `npm run badges` with the README
   lines the check prints; `check-release.mjs` reports anything else. Then PR the fix into
-  it, and tag `v1.4.1` there. It publishes to the npm `support-1.4` tag, never `latest`,
-  and isn't marked as the latest GitHub Release.
+  it with the version, its CHANGELOG section and `npm run badges -- --support` (automatic
+  when run on `support/1.4`; the release check on PRs into `support/1.4` requires it), and
+  tag `v1.4.1` there. It publishes to the npm `support-1.4` tag, never `latest`, and isn't
+  marked as the latest GitHub Release. When the support window ends, **keep `support/1.4`**,
+  frozen: its releases' `readmeUrl` reads from it (#446).
 - Older versions aren't supported.
 
 ## Deprecating on npm
@@ -347,9 +351,14 @@ Studio and FetchXML Studio do. `assets/` isn't in the npm package.
 version's tag, `refs/tags/v<version>/...`, not `main`, so npm's page for a beta shows that
 version's version number and minimum ToolBox. `configurations.readmeUrl` (the README PPTB's
 details page shows) can't use the tag: `pptb-validate` fetches it in CI and in the release build,
-before the tag exists. So a prerelease points it at its release branch (`release/X.Y`) and a
-stable release at `main`. `npm run badges` rewrites the README's badge lines and `readmeUrl` for
-the version in `package.json`, and `check-release.mjs` fails when either is stale. Until the tag
+before the tag exists. So it reads the branch the version is released from, which holds its
+README: a prerelease its release branch (`release/X.Y`), a support release its support branch
+(`support/X.Y`, `npm run badges -- --support`), and any other stable release `main`. Release and
+support branches are **kept, frozen**, after their line moves on, so those URLs keep working
+(#446). A stable release on `main` shows `main`'s README, which is the newer stable's once one
+ships. `npm run badges` rewrites the README's badge lines and `readmeUrl` for the version in
+`package.json`, and `check-release.mjs` fails when either is stale: on a PR into (or a push to)
+`main` or `support/X.Y`, `readmeUrl` must be that branch's; elsewhere either is accepted. Until the tag
 is pushed the badge images are broken on GitHub (only the release-prep PR's preview).
 
 ## One-time setup
