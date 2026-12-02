@@ -51,6 +51,7 @@ import {
 import { SERVICE_PROTECTION_SCOPE, serviceProtectionLimit } from '../../engine/serviceProtection';
 import { copyText } from '../../shell/copy';
 import { errorReport } from './nextSteps';
+import { OpenInDataverseButton } from '../../primitives/OpenInDataverseButton';
 
 export type WriteOperation =
   | 'create'
@@ -337,9 +338,11 @@ export function WriteResultCard({ result, ctx }: WriteResultCardProps) {
                     icon={<Open20Regular />}
                     onClick={() => window.open(recordUrl, '_blank', 'noopener')}
                   >
-                    Open
+                    {/* Not just "Open": Open in Dataverse sits next to it (#422). */}
+                    Open Web API URL
                   </Button>
                 </Tooltip>
+                <OpenInDataverseButton table={ctx.table} id={resolvedId} />
               </>
             )}
             {canRetrieve && (
@@ -417,6 +420,7 @@ export function WriteResultCard({ result, ctx }: WriteResultCardProps) {
             record={body as Record<string, unknown>}
             entityLogical={ctx.table}
             level={0}
+            showOpen={false}
           />
         </div>
       )}

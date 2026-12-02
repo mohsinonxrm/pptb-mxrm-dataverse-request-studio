@@ -57,6 +57,7 @@ import { useModeDraft, useStashModeDraft } from '../state/modeDrafts';
 import { usePublishSaveContext } from '../state/SaveContext';
 import { useLatestCallback } from '../primitives/useLatestCallback';
 import { invalidUrlPartReason } from '../primitives/urlParts';
+import { recordStatus, requiredStatus } from '../primitives/clauseStatus';
 import { disabledReasonFromAdvisories, firstBlocker } from '../primitives/advisories';
 import { addRun, useRecentRuns } from '../state/runHistory';
 import { useImportedRequest } from '../state/modeHandoff';
@@ -67,6 +68,8 @@ export type ActionCategory = 'oob' | 'custom-api' | 'custom-action';
 interface ModeConfig {
   registryId: string;
   picker: { title: string; sub: string };
+  /** The sidebar's label until one is picked (#301). */
+  pickLabel: string;
   filter: (a: CsdlAction) => boolean;
 }
 
@@ -77,6 +80,7 @@ const CONFIGS: Record<ActionCategory, ModeConfig> = {
       title: 'Browse OOB actions',
       sub: 'Out-of-the-box Dataverse actions exposed via the Microsoft.Dynamics.CRM namespace.',
     },
+    pickLabel: 'Pick an action',
     filter: (a) => a.kind === 'Action' && a.source === 'oob',
   },
   'custom-api': {
@@ -85,6 +89,7 @@ const CONFIGS: Record<ActionCategory, ModeConfig> = {
       title: 'Browse Custom APIs',
       sub: 'Custom API messages — modern replacement for custom process actions. Definition lives in the customapi table.',
     },
+    pickLabel: 'Pick a Custom API',
     filter: (a) => a.kind === 'Action' && a.source === 'custom-api',
   },
   'custom-action': {
@@ -93,6 +98,7 @@ const CONFIGS: Record<ActionCategory, ModeConfig> = {
       title: 'Browse Custom Process Actions',
       sub: 'Legacy custom process actions — defined in Workflow designer with Category = Action.',
     },
+    pickLabel: 'Pick a custom action',
     filter: (a) => a.kind === 'Action' && a.source === 'custom-action',
   },
 };
@@ -414,7 +420,7 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
           id: 'pick',
           icon: Flash20Regular,
           iconFilled: Flash20Filled,
-          label: action?.displayName ?? action?.name ?? `Pick ${category} action`,
+          label: action?.displayName ?? action?.name ?? config.pickLabel,
           code: !!action,
           // Method already lives on the URL bar pill; no sidebar badge needed.
           dirty: state.dirty.has('pick'),
@@ -433,7 +439,8 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
                 icon: Table20Regular,
                 iconFilled: Table20Filled,
                 label: 'Source record',
-                badge: state.boundRecordId ? '✓' : null,
+                // The one badge rule (#296, #417): the binding needs a record.
+                status: recordStatus(state.boundRecordId, true),
                 badgeAppearance: 'ghost' as const,
                 dirty: state.dirty.has('target'),
               },
@@ -452,12 +459,11 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
           icon: Settings20Regular,
           iconFilled: Settings20Filled,
           label: 'Parameters',
-          badge:
-            missingRequired.length > 0
-              ? `${missingRequired.length} req unset`
-              : setParamCount || null,
+          // Like its required children (#296, #417); otherwise the count set.
+          status: requiredStatus(missingRequired.length),
+          badge: setParamCount || null,
           badgeAppearance: 'tint' as const,
-          badgeColor: missingRequired.length > 0 ? ('danger' as const) : ('success' as const),
+          badgeColor: 'success' as const,
           dirty: state.dirty.has('params'),
           // Sidebar surfaces ONLY REQUIRED params as sub-items so the user's
           // attention goes to what's blocking the request. Optional params
@@ -473,9 +479,7 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
                   icon: Settings20Regular,
                   label: p.name,
                   code: true,
-                  badge: isSet ? '✓' : 'req',
-                  badgeAppearance: 'ghost' as const,
-                  badgeColor: !isSet ? ('danger' as const) : ('subtle' as const),
+                  status: isSet ? ('set' as const) : ('required' as const),
                 };
               }) ?? [],
         },

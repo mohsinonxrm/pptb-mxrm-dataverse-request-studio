@@ -33,14 +33,14 @@ import {
   serviceProtectionLimit,
 } from '../engine/serviceProtection';
 import { useStudioStyles } from '../primitives/styles';
-import { StatusPill } from '../primitives/StatusPill';
+import { ResultsSummaryBar } from './results/ResultsSummaryBar';
 import { useAnnounceResult } from '../primitives/announce';
 import {
   HEADER_CONSENT_DECLINED_CODE,
   HEADER_REJECTED_CODE,
+  readCount,
   type ExecResult,
 } from '../engine/dataverseExecutor';
-import { pageSizeIsSent } from '../host/pptbBridge';
 import { noStatusAdvice } from './results/noStatusAdvice';
 import { ResultsGrid } from './results/ResultsGrid';
 import { ResultsCommandBar } from './results/ResultsCommandBar';
@@ -241,26 +241,38 @@ export function ResultsView({
   );
 
   // Detect more-pages from the envelope's @odata.nextLink annotation,
-  // and the server-emitted @odata.count (when $count=true was set).
+  // and the server-emitted @odata.count (when $count=true was set), with
+  // whether Dataverse stopped counting at its limit (#414).
   const env = result.body as {
     '@odata.nextLink'?: string;
-    '@odata.count'?: number;
     value?: unknown[];
   } | null;
   const nextLink = env?.['@odata.nextLink'];
   const hasMore = !!nextLink;
-  const serverTotal =
-    typeof env?.['@odata.count'] === 'number' && env['@odata.count'] >= 0
-      ? env['@odata.count']
-      : undefined;
+  const serverCount = readCount(result.body);
 
   const isGrid = tab === 'data' && mode !== 'single';
+  // The summary at the top of every results view (#290)
+  // Write results keep their own status card (WriteResultCard: outcome-aware,
+  // e.g. "Partial success"), so the bar would only repeat it — or contradict it.
+  const summary = writeContext ? null : (
+    <ResultsSummaryBar
+      code={result.status}
+      ms={result.ms}
+      bytes={result.bytes}
+      rows={Array.isArray(env?.value) ? env.value.length : undefined}
+      total={serverCount?.count}
+      totalCapped={serverCount?.limitExceeded === true}
+      more={hasMore}
+    />
+  );
 
   if (result.outcome === 'empty') {
     return (
       <div
         style={{ display: 'flex', flexDirection: 'column', gap: 8, height: '100%', minHeight: 0 }}
       >
+        {summary}
         <TabList
           selectedValue={tab}
           onTabSelect={(_, d) => setTab(d.value as ResultsTab)}
@@ -298,7 +310,7 @@ export function ResultsView({
         minHeight: 0,
       }}
     >
-      {/* Tabs (status pill + ms + size live in the grid footer) */}
+      {summary}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <TabList
           selectedValue={tab}
@@ -407,8 +419,6 @@ export function ResultsView({
               onClearSearch={() => setSearchQuery('')}
               showFilterRow={showFilterRow}
               density={density}
-              status={{ code: result.status, ms: result.ms, bytes: result.bytes }}
-              serverTotal={serverTotal}
               preferredColumnOrder={preferredColumnOrder}
               onViewChange={setGridView}
               emptyActions={emptyActions}
@@ -427,8 +437,8 @@ export function ResultsView({
   );
 }
 
-// ResultsHeader was removed — status pill + ms + bytes + row count now live
-// in the grid's bottom info bar (see ResultsGrid `infoBar`).
+// The status, time, size and row counts live in ResultsSummaryBar, at the
+// top of every results view (#290).
 
 /** Dataverse's count limits (standard, elastic), for a response that doesn't say it hit one. */
 const COUNT_CAPS = new Set([5000, 500]);
@@ -438,9 +448,7 @@ function CountResult({ result, count }: { result: ExecResult; count: number }) {
   const s = useStudioStyles();
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        <StatusPill status="success" code={result.status} ms={result.ms} />
-      </div>
+      <ResultsSummaryBar code={result.status} ms={result.ms} bytes={result.bytes} />
       <div className={s.emptyState} role="status">
         <Text size={900} weight="semibold" style={{ fontVariantNumeric: 'tabular-nums' }}>
           {count.toLocaleString()}
@@ -627,14 +635,10 @@ function ErrorState({
           : ErrorCircle20Regular;
   const err = (result.body as { error?: { code?: string; message?: string } } | null)?.error;
   // #126 — the host caps response size; say how to shrink the response.
-  // Only point at the page size where Execute sends it (#219).
   const sizeHint = isResponseSizeLimitError(err?.message)
     ? 'The response is larger than the host allows. Narrow it: add $select on the table and ' +
       'inside each $expand, filter the expanded rows, or ' +
-      (pageSizeIsSent()
-        ? 'lower Prefer: odata.maxpagesize (or set $top when no page size is set).'
-        : "set $top to return fewer rows (this ToolBox version can't send " +
-          'Prefer: odata.maxpagesize; ToolBox 1.2.7+ can).')
+      'lower Prefer: odata.maxpagesize (or set $top when no page size is set).'
     : null;
   // #126 — 0x80060888 (a generic OData code, so match on the message):
   // top-level $top with a collection $expand that has a nested $expand.
@@ -643,11 +647,7 @@ function ErrorState({
   )
     ? 'Dataverse rejects top-level $top when a 1:N or N:N $expand has its own nested ' +
       '$expand. ' +
-      (pageSizeIsSent()
-        ? 'Remove $top and set Prefer: odata.maxpagesize instead to limit the rows per page.'
-        : "Remove $top. This ToolBox version can't send Prefer: odata.maxpagesize, so pages " +
-          "use Dataverse's 5,000-row default: narrow the rows with $filter, or use " +
-          'ToolBox 1.2.7+ to set a page size.')
+      'Remove $top and set Prefer: odata.maxpagesize instead to limit the rows per page.'
     : null;
   // Never sent: ToolBox refused the headers before calling Dataverse, so the
   // 403 / 400 isn't a privilege or request problem (#257).
@@ -712,12 +712,7 @@ function ErrorState({
       : 'success';
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <StatusPill status={kind} code={result.status || 'Error'} ms={result.ms} />
-        <Caption1 style={{ color: tokens.colorNeutralForeground3 }}>
-          {(result.bytes / 1024).toFixed(1)} KB
-        </Caption1>
-      </div>
+      <ResultsSummaryBar kind={kind} code={result.status} ms={result.ms} bytes={result.bytes} />
       <div
         style={{
           display: 'flex',

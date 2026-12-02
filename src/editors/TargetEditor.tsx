@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Field,
   Combobox,
@@ -14,19 +14,14 @@ import {
   MessageBarActions,
   type ComboboxProps,
 } from '@fluentui/react-components';
-import {
-  Table20Filled,
-  ArrowReset20Regular,
-  ArrowSync20Regular,
-  Filter20Regular,
-} from '@fluentui/react-icons';
+import { Table20Filled, ArrowReset20Regular, ArrowSync20Regular } from '@fluentui/react-icons';
 import { PaneHead } from './PaneHead';
 import { findTable } from '../metadata/metadata';
 import { useLiveTable } from '../host/useLiveMetadata';
 import { useScopedEntities } from '../host/useScopedEntities';
 import { useOpenScope } from '../host/useOpenScope';
-import { SCOPE_TIP_BODY } from '../state/scopeChip';
 import { RecordPicker } from '../primitives/RecordPicker';
+import { FirstStep } from '../primitives/FirstStep';
 import { MoreOptionsHint, useOptionSearch } from '../primitives/optionSearch';
 import { PasteODataDialog } from './PasteODataDialog';
 import { metadata } from '../host/metadataProvider';
@@ -97,6 +92,13 @@ export function TargetEditor({
   // See https://storybooks.fluentui.dev/react/llms/components-combobox.txt
   // — "Combobox with filtering" + "Clearable Combobox" sections.
   const [value, setValue] = useState<string>(tbl?.displayName ?? '');
+  // Open state is controlled so the first-step button can open the list (#297).
+  const [listOpen, setListOpen] = useState(false);
+  const comboRef = useRef<HTMLInputElement>(null);
+  const startFirstStep = () => {
+    comboRef.current?.focus();
+    setListOpen(true);
+  };
 
   // Sync external selection → input text (happens after the metadata fetch
   // resolves on initial load, or when a parent mode resets the table).
@@ -155,29 +157,16 @@ export function TargetEditor({
   // Only after the entity list has finished loading — the loading gate
   // prevents a flash for returning users whose persisted settings load async.
   const noScope = needsSetup && !entitiesLoading;
+  // Step 1 is choosing a scope only while there's a table to choose (#420).
+  // A table that's already there (a restored request, or one fixed by a
+  // bound action or function) can be used without a scope.
+  const askScope = noScope && !table;
 
   return (
     <div>
-      {noScope && (
-        <MessageBar intent="info" style={{ marginBottom: tokens.spacingVerticalM, width: '100%' }}>
-          <MessageBarBody>
-            <MessageBarTitle>No entities listed yet</MessageBarTitle>
-            {SCOPE_TIP_BODY}
-          </MessageBarBody>
-          <MessageBarActions
-            containerAction={
-              <Button
-                appearance="primary"
-                size="small"
-                icon={<Filter20Regular />}
-                onClick={openScope}
-              >
-                Choose scope
-              </Button>
-            }
-          />
-        </MessageBar>
-      )}
+      {/* No scope yet (#397): Step 1 is choosing one, in the same first-step
+          card as every other mode's first step (#297). */}
+      {askScope && <FirstStep step="Choose a scope" onStart={openScope} />}
       {entitiesError && !entitiesLoading && (
         <MessageBar intent="error" style={{ marginBottom: tokens.spacingVerticalM, width: '100%' }}>
           <MessageBarBody>
@@ -228,6 +217,11 @@ export function TargetEditor({
         )}
       </PaneHead>
 
+      {/* Until a table is picked: what this request does, and Step 1 (#297). */}
+      {!table && !noScope && !entitiesError && (
+        <FirstStep step="Choose a table" onStart={startFirstStep} />
+      )}
+
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 560 }}>
         <Field
           label="Table"
@@ -242,6 +236,9 @@ export function TargetEditor({
           }
         >
           <Combobox
+            ref={comboRef}
+            open={listOpen}
+            onOpenChange={(_, d) => setListOpen(d.open)}
             freeform
             clearable
             value={value}

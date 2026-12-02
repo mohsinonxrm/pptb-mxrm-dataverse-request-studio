@@ -341,6 +341,8 @@ export const useStudioStyles = makeStyles({
   // Lives in the URL bar footer next to Execute. The chip is a compact
   // affordance — icon + count badge + chevron. Surface is a focused
   // popover with grouped advisories. See AdvisoryDrawer.tsx for usage.
+  // Wraps Execute so a blocked click or Enter can open the advisories (#295).
+  executeWrap: { display: 'inline-flex' },
   advisoryChip: {
     display: 'inline-flex',
     alignItems: 'center',
@@ -496,6 +498,18 @@ export const useStudioStyles = makeStyles({
     fontWeight: 600,
     letterSpacing: '0.06em',
     textTransform: 'uppercase',
+    color: tokens.colorNeutralForeground3,
+  },
+  // Fluent caps MenuItem at 290px, which leaves the verb mid-row in the
+  // 460px picker; let rows fill it so the verb sits at the right edge.
+  pickerMenuItem: { maxWidth: 'none' },
+  // Group tagline beside the header in the picker and palette (#289).
+  pickerGroupTagline: {
+    marginLeft: '8px',
+    fontSize: '11px',
+    fontWeight: 400,
+    letterSpacing: 'normal',
+    textTransform: 'none',
     color: tokens.colorNeutralForeground3,
   },
   paletteRow: {

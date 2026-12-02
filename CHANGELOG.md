@@ -7,6 +7,276 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-01
+
+A guided builder. Each request type says what it does and opens on its first
+step ([#289], [#297]). Results get a summary line, a Columns menu and Open in
+Dataverse ([#290], [#292], [#293]). The advisory chip says what to fix, and a
+blocked Execute opens it ([#295]). One badge rule applies in every mode
+([#296]), choosing a scope is one step ([#397]), and the header shows the
+saved request's name ([#298]).
+
+It was iterated through `1.7.0-beta.1` and `1.7.0-beta.2` (detailed below);
+each tag was checked in Power Platform ToolBox 1.2.8 against a live
+environment first.
+
+It needs **Power Platform ToolBox 1.2.8 or later** ([#408]).
+
+### ✨ Added
+
+- **Each request type says what it does, and opens on its first step**
+  ([#289], [#297]).
+- **A summary line at the top of Results** ([#290]), a **Columns** menu
+  ([#292]) and **Open in Dataverse** for a returned record ([#293]).
+- **The advisory chip says what to fix, and a blocked Execute opens it**
+  ([#295]).
+- **The header shows the saved request's name**, with an **Unsaved** tag
+  ([#298]).
+
+### 🔄 Changed
+
+- **Power Platform ToolBox 1.2.8 or later is required** ([#408]).
+- **One sidebar badge rule in every mode** ([#296]), **clearer pane names**
+  ([#301]) and **choosing a scope is one step** ([#397]).
+
+### 🐛 Fixed since 1.6.0
+
+The fixes from a review of this work ([#413]–[#422]), listed under
+`1.7.0-beta.1` below, and each version's README showing its own badges
+([#435]), under `1.7.0-beta.2`.
+
+### ⚠️ Known issues
+
+- **`$batch` continue-on-error:** ToolBox's `$batch` response parser fails when
+  a failed request is followed by more requests. DRS explains it and suggests
+  putting requests that might fail last ([#198]).
+- **Execute modes on very large environments:** a `$metadata` document over
+  16 MB can't load on ToolBox versions without
+  [PowerPlatformToolBox/desktop-app#737](https://github.com/PowerPlatformToolBox/desktop-app/pull/737);
+  DRS explains the limit ([#79]).
+- **Binary modes** (file / image / attachment) compose the request and its
+  code, but Execute returns 501 because ToolBox doesn't expose those
+  operations.
+
+[#79]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/79
+[#198]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/198
+[#289]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/289
+[#290]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/290
+[#292]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/292
+[#293]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/293
+[#295]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/295
+[#296]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/296
+[#297]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/297
+[#298]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/298
+[#301]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/301
+[#397]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/397
+[#408]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/408
+[#413]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/413
+[#422]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/422
+[#435]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/435
+
+## [1.7.0-beta.2] - 2026-11-21
+
+The second 1.7.0 beta. The app is the same as 1.7.0-beta.1; the README on npm
+and on ToolBox's details page now shows this version's own badges and
+requirements ([#435]).
+
+Still a **prerelease** on the npm `beta` tag, with the gold Insider icon.
+It needs **Power Platform ToolBox 1.2.8 or later**.
+
+### 🐛 Fixed
+
+- **Each version's README shows its own badges** ([#435]). The badge images and
+  the README ToolBox's details page reads (`readmeUrl`) came from `main`, the
+  latest stable release. So npm's 1.7.0-beta.1 page showed "version 1.6.0",
+  "Power Platform ToolBox ≥ 1.2.0" and "@pptb/types 1.2.7", although 1.7 needs
+  ToolBox 1.2.8. The badges now point at the version's own git tag, and
+  `readmeUrl` at the release branch for a beta (`main` for a stable release),
+  because ToolBox's validator fetches it before the tag exists. `npm run badges`
+  updates both for each release, and the release check fails when they're
+  stale.
+
+[#435]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/435
+
+## [1.7.0-beta.1] - 2026-11-21
+
+The first 1.7.0 beta: a guided builder. Each request type says what it does
+and opens on its first step ([#289], [#297]). Results get a summary line, a
+Columns menu and Open in Dataverse ([#290], [#292], [#293]). The advisory chip
+says what to fix, and a blocked Execute opens it ([#295]). One badge rule
+applies in every mode ([#296], [#417]), and choosing a scope is one step
+([#397]). It also fixes the findings of a review of this work ([#413]–[#422]).
+
+Still a **prerelease** on the npm `beta` tag, with the gold Insider icon.
+It needs **Power Platform ToolBox 1.2.8 or later** ([#408]).
+
+### ✨ Added
+
+- **The header shows the saved request's name** ([#298]). Once a request is
+  saved or loaded from Saved, its name sits next to the request type, with an
+  **Unsaved** tag while it has changes. Click the name to rename it; Enter
+  saves, Esc cancels. A request that was never saved shows nothing, and a long
+  name truncates.
+- **A first step in every request type's Builder** ([#297]). Until the first
+  step is done, the Builder shows what the request does (the request-type
+  picker's description), "Step 1 · Choose a table" (or choose an action, a
+  function, a workflow, paste a next link, add requests, enter the parent
+  email), and a button that opens that picker. Manage File and Manage
+  Attachment now open on that step; Manage Image keeps opening on its preview,
+  where the button leads to Target.
+- **The advisory chip says what to fix, and a blocked Execute opens it**
+  ([#295]). With blockers, the chip next to Execute reads "2 to fix" (warnings
+  and notes keep the icon and count) and the drawer is titled "2 things to fix
+  before you can send". Execute stays focusable while it's blocked: clicking
+  it, or pressing Enter or Space on it, opens the drawer and announces the
+  title to screen readers.
+- **Open a returned record in Dataverse** ([#293]). "Open in Dataverse" opens
+  the record's form in the model-driven app. It's on the Retrieve Single
+  detail card, on write results that return a record (not after a delete),
+  and in the Retrieve Multiple toolbar for one selected row. Inside ToolBox
+  it opens in the browser profile set on the connection, so you're already
+  signed in. Rows without a primary ID (aggregates, `$apply`) don't offer it.
+- **Choose which columns Results shows** ([#292]). A Columns button in the
+  results toolbar lists every column in the response, each with a checkbox.
+  The choice is saved per table, so re-running the same table keeps it, and
+  "Show all columns" brings them all back. The button reads "Columns · 4 of
+  23" while some are hidden. CSV export and row search follow the grid's
+  columns, and a column filter on a hidden column stops applying.
+- **Each request type says what it does** ([#289]). The request-type picker
+  shows one plain sentence under every type (for example "Get one record by
+  its ID, with the columns and related rows you choose."), and each group has
+  a tagline. Search matches the sentence too, so "alternate key" finds
+  Upsert. Screen readers hear it as the option's description, after its name.
+- **A summary line at the top of Results** ([#290]). Above the Grid / Detail,
+  JSON and Headers tabs: the status, time and size, then for a list the rows on
+  this page, the total (with `$count`) and whether more pages follow. It shows on
+  every results view, including empty results, errors and Count only, and wraps
+  in a narrow pane. The grid footer now keeps only the grid's own state: filters,
+  expanded lines, loading more pages and the selection.
+
+### 🔄 Changed
+
+- **Power Platform ToolBox 1.2.8 or later is required** ([#408]). DRS
+  declares `minAPI` 1.2.8 and builds against `@pptb/types` 1.2.8, as FetchXML
+  Studio and Command Bar Studio do. DRS used to run on ToolBox 1.2.0 and check
+  at runtime what the host could send (#273). Every supported host now sends
+  request headers, the page size and `$batch`, so the code and copy for older
+  hosts are gone:
+  - the "Not sent by this version of Power Platform ToolBox" notices;
+  - the Execute blockers for headers an older host would drop;
+  - the read-before-update fallback;
+  - the disabled All or nothing switch;
+  - "Execute keeps `$top`".
+
+  If you decline ToolBox's header prompt, a single-valued Associate /
+  Disassociate still checks that the record exists before it updates it.
+- **Clearer pane names; the first tab stays "Builder"** ([#301]). The Builder
+  tab shows whichever pane the sidebar selects (Target, Field set, Headers…),
+  so a name per request type (Body, Changes, Confirm…) would be wrong on every
+  other pane. The tab keeps its name, and four labels say what they hold:
+  - Execute Action, Custom API and Custom Action: **Pick an action**, **Pick a
+    Custom API** and **Pick a custom action**, not "Pick oob action",
+    "Pick custom-api action" and "Pick custom-action action";
+  - Execute Workflow: the picker's sidebar section is **Workflow**, not
+    "Target";
+  - Merge: the first pane is **Target**, like the other modes, not
+    "Merge entity type";
+  - Manage Image Data: the preview pane opens with its title, **Image
+    preview**.
+- **Choosing a scope is one step, asked once** ([#397]). Without an entity
+  scope, the first-run screen had three prompts saying the same thing: the
+  scope button in primary blue, a tip pointing at it, and a "No entities listed
+  yet" message with its own primary button. Now the scope button is always an
+  outline button, like the rest of the header, and the Target pane's first-step
+  card says **Step 1 · Choose a scope**, with the one button that opens it. The
+  tip is gone. Execute stays the screen's primary action, as Fluent 2 asks.
+- **One sidebar badge rule in every mode** ([#296]). A clause shows
+  **required** when required data is missing, **!** when it's set but invalid
+  (a bad GUID, a row with problems), and a checkmark when it's set and valid.
+  The `?`, `⚠` and `req` badges some modes used are gone, so the same state
+  looks the same everywhere and matches what the advisory drawer says.
+  Retrieve Single now marks the record as **required** once a table is picked.
+
+### 🐛 Fixed
+
+- **Open in Dataverse opens the row you can see ticked** ([#413]). A row
+  search or column filter that hides a selected row now drops it from the
+  selection, so the footer count and Open in Dataverse agree with the rows
+  on screen. Before, a hidden row could still be opened.
+- **Loading the next page keeps the selection** ([#418]). Scrolling to the
+  end of the grid loads more rows without clearing what you ticked, so Open
+  in Dataverse stays on. A new run still clears it.
+- **The summary says "total 5,000+" when Dataverse stopped counting**
+  ([#414]). `$count` stops at 5,000 rows (500 for elastic tables); the
+  summary now shows the plus sign and, on hover, the same explanation as the
+  Count only view, instead of a total of exactly 5,000.
+- **Copy as TSV follows the grid** ([#415]), like the CSV export: the columns
+  shown, in their order and with their headers, the "(Raw)" columns, and only
+  the rows the search lists. It used to copy every column in the response.
+- **Next Link results remember columns per table** ([#416]). The grid now
+  knows the table from the link's entity set, so hiding a column on one table
+  no longer hides it on every other next link, and the rows offer Open in
+  Dataverse.
+- **The one badge rule in every mode** ([#417]). Merge (Master and
+  Subordinate), Manage File, Manage Image, Execute Workflow, bound Execute
+  Action and Function, Delete and Update show **required** for a missing
+  record and **!** for an id that isn't a GUID, like Retrieve Single. Merge
+  showed a checkmark for a bad id. The Parameters rows of Execute Action and
+  Function, and Create's Field set, show **required** instead of "N req
+  unset".
+- **"Step 1 · Choose a scope" only when there's a table to choose**
+  ([#420]). It no longer shows in a bound action's or function's Target
+  pane, or once a loaded request has a table. Batch and ExecuteMultiple
+  requests say in one line that tables are suggested once you choose a
+  scope, with a link that opens it.
+- **A blocked Execute takes keyboard focus to the drawer** ([#421]).
+  Opening the "to fix" drawer from Execute (click, Enter or Space) moves
+  focus to its first **Open** button, and Escape brings it back to Execute.
+  Opening it from the chip doesn't move focus.
+- **Smaller fixes** ([#422]):
+  - The request-type description in the sidebar card is read by screen
+    readers, not only shown on hover.
+  - A write result's raw **Open** is now **Open Web API URL**, so it isn't
+    confused with **Open in Dataverse** next to it.
+  - Open in Dataverse isn't offered for intersect (N:N) tables, which have
+    no form, and opens an activity row as its own type (email, task…) when
+    the row has `activitytypecode`.
+  - The summary shows sizes under 1 KB in bytes, and no size for an empty
+    body (a 204), instead of "0.0 KB".
+  - With columns hidden, the grid's "Filtered" line says hidden columns
+    aren't searched.
+
+### 🔧 Internal
+
+- **Tests for the Results features** ([#419]). Component tests now render
+  the grid (with a `ResizeObserver` stub that reports a size), the Columns
+  menu, the toolbar's Open in Dataverse and Copy as TSV, the Open in
+  Dataverse button and the write result's buttons, with regression tests for
+  [#413], [#414], [#415], [#418] and [#421], and a table-driven test of the
+  badge rule ([#417]).
+
+[#289]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/289
+[#290]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/290
+[#292]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/292
+[#293]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/293
+[#295]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/295
+[#296]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/296
+[#297]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/297
+[#298]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/298
+[#301]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/301
+[#397]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/397
+[#408]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/408
+[#413]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/413
+[#414]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/414
+[#415]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/415
+[#416]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/416
+[#417]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/417
+[#418]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/418
+[#419]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/419
+[#420]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/420
+[#421]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/421
+[#422]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/422
+
 ## [1.6.0] - 2026-11-21
 
 Productivity. Recent runs survive a reload or restart ([#226]). Throttled

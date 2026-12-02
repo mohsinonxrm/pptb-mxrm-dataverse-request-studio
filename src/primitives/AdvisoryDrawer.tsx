@@ -19,7 +19,7 @@
 // AND propagate to <UrlBar disabledReason> via disabledReasonFromAdvisories().
 // This drawer is the *aggregate* view, not the *only* view.
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Popover,
   PopoverTrigger,
@@ -38,13 +38,30 @@ import {
   ChevronDown16Regular,
 } from '@fluentui/react-icons';
 import { useStudioStyles } from './styles';
-import { bucketAdvisories, type Advisory, type AdvisorySeverity } from './advisories';
+import {
+  bucketAdvisories,
+  toFixChipText,
+  toFixTitle,
+  type Advisory,
+  type AdvisorySeverity,
+} from './advisories';
 
 export interface AdvisoryDrawerProps {
   advisories: Advisory[];
   /** Mode-supplied focus handler. When user clicks "Open" on an advisory,
    *  the drawer calls onFocusNode(advisory.focusNode) and closes itself. */
   onFocusNode?: (nodeId: string) => void;
+  /** Controlled open state — the URL bar opens it from a blocked Execute (#295). */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /**
+   * Move focus into the drawer when it opens: to its first action (an
+   * **Open** button), or the drawer itself (#421). The URL bar sets it when
+   * a blocked Execute opens the drawer, so Tab and Escape work from there.
+   */
+  focusOnOpen?: boolean;
+  /** Escape closed the drawer: the URL bar returns focus to Execute (#421). */
+  onEscape?: () => void;
 }
 
 // Icon + color per severity — kept tiny and consistent with v2.2 chrome.
@@ -63,10 +80,32 @@ function severityBadgeColor(s: AdvisorySeverity): 'danger' | 'warning' | 'inform
   return s === 'error' ? 'danger' : s === 'warning' ? 'warning' : 'informative';
 }
 
-export function AdvisoryDrawer({ advisories, onFocusNode }: AdvisoryDrawerProps) {
+export function AdvisoryDrawer({
+  advisories,
+  onFocusNode,
+  open: openProp,
+  onOpenChange,
+  focusOnOpen = false,
+  onEscape,
+}: AdvisoryDrawerProps) {
   const s = useStudioStyles();
-  const [open, setOpen] = useState(false);
+  const [openState, setOpenState] = useState(false);
+  const open = openProp ?? openState;
+  const setOpen = (next: boolean | ((o: boolean) => boolean)) => {
+    const value = typeof next === 'function' ? next(open) : next;
+    setOpenState(value);
+    onOpenChange?.(value);
+  };
   const { errors, warnings, infos, total } = bucketAdvisories(advisories);
+
+  // The surface is portaled and mounts after `open` flips, so focus follows
+  // the node rather than the flag (#421).
+  const [surface, setSurface] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!open || !focusOnOpen || !surface) return;
+    const first = surface.querySelector<HTMLElement>('button:not([disabled]), a[href]');
+    (first ?? surface).focus({ preventScroll: true });
+  }, [open, focusOnOpen, surface]);
 
   if (total === 0) return null;
 
@@ -83,7 +122,14 @@ export function AdvisoryDrawer({ advisories, onFocusNode }: AdvisoryDrawerProps)
   const tooltip = tipParts.join(' · ');
 
   return (
-    <Popover open={open} onOpenChange={(_, d) => setOpen(d.open)} positioning="above-end">
+    <Popover
+      open={open}
+      onOpenChange={(e, d) => {
+        if (!d.open && 'key' in e && e.key === 'Escape') onEscape?.();
+        setOpen(d.open);
+      }}
+      positioning="above-end"
+    >
       <PopoverTrigger disableButtonEnhancement>
         <Tooltip content={`Advisories — ${tooltip}`} relationship="label">
           {/* The chip itself: severity icon + count badge + tiny chevron.
@@ -95,16 +141,25 @@ export function AdvisoryDrawer({ advisories, onFocusNode }: AdvisoryDrawerProps)
             aria-label={`Advisories — ${tooltip}`}
           >
             {severityIcon(topSeverity)}
+            {/* Blockers read as "2 to fix" so the chip says why Execute is off (#295). */}
             <Badge size="small" appearance="tint" color={severityBadgeColor(topSeverity)}>
-              {total}
+              {errors.length > 0 ? toFixChipText(errors.length) : total}
             </Badge>
             <ChevronDown16Regular style={{ color: tokens.colorNeutralForeground3 }} />
           </button>
         </Tooltip>
       </PopoverTrigger>
-      <PopoverSurface className={s.advisorySurface}>
+      {/* Focusable from script when there's no action to focus (#421). Only
+          then: Fluent focuses a surface that has a tabIndex when it opens. */}
+      <PopoverSurface
+        ref={setSurface}
+        tabIndex={focusOnOpen ? -1 : undefined}
+        className={s.advisorySurface}
+      >
         <div className={s.advisoryHeader}>
-          <strong style={{ fontSize: 13 }}>Advisories</strong>
+          <strong style={{ fontSize: 13 }}>
+            {errors.length > 0 ? toFixTitle(errors.length) : 'Advisories'}
+          </strong>
           <span style={{ fontSize: 11, color: tokens.colorNeutralForeground3, marginLeft: 'auto' }}>
             {tooltip}
           </span>

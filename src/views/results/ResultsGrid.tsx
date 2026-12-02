@@ -67,7 +67,6 @@ import type { ExpandSpec } from '../../editors/ExpandEditor';
 import type { OrderbySpec } from '../../editors/OrderbyEditor';
 import { usePersistedSettings } from '../../host/usePersistedSettings';
 import type { GridDensity } from '../../state/displaySettings';
-import { StatusPill } from '../../primitives/StatusPill';
 
 import {
   filterDisplayableColumns,
@@ -80,6 +79,8 @@ import { flattenRows, ROW_KEY, topLevelRowCount } from './flattenExpansions';
 import { getCellRenderer } from './DataGridCellRenderers';
 import type { ExportColumn, GridExportView } from './exportResults';
 import { widthsForTable, withColumnWidths, withoutTableWidths } from './columnWidths';
+import { hiddenForTable, visibleColumnKeys } from './hiddenColumns';
+import { formTableFor } from '../../host/openInDataverse';
 import { buildSearchIndex, filterRows, isFiltering, type ColumnFilters } from './gridFilter';
 
 // Row heights per density — Fluent's table row heights for each `size` (#16).
@@ -214,10 +215,6 @@ export interface ResultsGridProps {
   showFilterRow?: boolean;
   /** Row density — Fluent DataGrid `size` (#16). */
   density?: GridDensity;
-  /** Status info rendered in the grid's bottom info bar (replaces the old top strip). */
-  status?: { code: number; ms: number; bytes: number };
-  /** Server-emitted @odata.count, when $count=true was set. */
-  serverTotal?: number;
   /**
    * Optional column-order hint used when `select` is empty. Modes that
    * source their column projection from somewhere other than $select —
@@ -251,8 +248,6 @@ export function ResultsGrid({
   onClearSearch,
   showFilterRow = false,
   density: densityProp = 'medium',
-  status,
-  serverTotal,
   preferredColumnOrder,
   onViewChange,
   emptyActions,
@@ -296,7 +291,6 @@ export function ResultsGrid({
   // Debounced so typing stays responsive on large result sets.
   const debouncedQuery = useDebouncedValue(searchQuery, 200);
   const debouncedFilters = useDebouncedValue(columnFilters, 200);
-  const filtering = isFiltering(debouncedQuery, debouncedFilters);
 
   // ── Container ResizeObserver ──
   // Keyed on the empty state: the grid's container / header nodes only
@@ -324,10 +318,15 @@ export function ResultsGrid({
     return () => obs.disconnect();
   }, [noRows]);
 
-  // ── Clear selection when results change ──
+  // ── A new run clears the selection; another page doesn't (#418) ──
+  // Merging a page appends rows and keeps the loaded ones (pagedResults), so
+  // the first row is still the same object; a new run brings new rows. Row
+  // ids are positional (`r0`, `r1`…), so a selection kept across runs would
+  // tick different records.
+  const firstRow = (body as { value?: unknown[] } | null)?.value?.[0];
   useEffect(() => {
     setSelectedItems(new Set());
-  }, [body]);
+  }, [firstRow]);
 
   // ── Column key list (root keys after annotation filtering + flatten) ──
   //
@@ -437,11 +436,32 @@ export function ResultsGrid({
     return filterDisplayableColumns(ordered);
   }, [allRows, select, expand, hasExplicitRootSelect, preferredColumnOrder]);
 
+  // ── Columns hidden with the Columns menu, per table (#292) ──
+  const hiddenKeys = useMemo(
+    () => hiddenForTable(settings.hiddenColumns, table),
+    [settings.hiddenColumns, table],
+  );
+  const shownKeys = useMemo(
+    () => visibleColumnKeys(columnKeys, hiddenKeys),
+    [columnKeys, hiddenKeys],
+  );
+
   // ── Client-side search + column filters over the loaded rows (#17) ──
-  const searchIndex = useMemo(() => buildSearchIndex(allRows, columnKeys), [allRows, columnKeys]);
+  const searchIndex = useMemo(() => buildSearchIndex(allRows, shownKeys), [allRows, shownKeys]);
+  // A filter typed into a column that's since been hidden no longer applies.
+  const shownFilters = useMemo(() => {
+    const shown = new Set(shownKeys);
+    return Object.fromEntries(
+      Object.entries(debouncedFilters).filter(([id]) =>
+        shown.has(id.endsWith('__raw') ? id.slice(0, -5) : id),
+      ),
+    );
+  }, [debouncedFilters, shownKeys]);
+  const filtering = isFiltering(debouncedQuery, shownFilters);
+  const searchSkipsHidden = debouncedQuery.trim() !== '' && shownKeys.length < columnKeys.length;
   const rows = useMemo(
-    () => filterRows(allRows, searchIndex, debouncedQuery, debouncedFilters),
-    [allRows, searchIndex, debouncedQuery, debouncedFilters],
+    () => filterRows(allRows, searchIndex, debouncedQuery, shownFilters),
+    [allRows, searchIndex, debouncedQuery, shownFilters],
   );
   const clearFilters = useCallback(() => {
     setColumnFilters({});
@@ -480,7 +500,7 @@ export function ResultsGrid({
 
   // ── Build TableColumnDefinition[] ──
   const columns = useMemo(() => {
-    return columnKeys.flatMap((key) => {
+    return shownKeys.flatMap((key) => {
       const info = columnDisplay.get(key)!;
       const sortDir = sortMap.get(key);
 
@@ -617,7 +637,7 @@ export function ResultsGrid({
         }),
       ];
     });
-  }, [columnKeys, columnDisplay, sortMap, valueMode, useLogicalNames, allRows, styles]);
+  }, [shownKeys, columnDisplay, sortMap, valueMode, useLogicalNames, allRows, styles]);
 
   // ── Persisted column widths (#12) ──
   // `liveWidths` holds widths dragged this session so the sizing options
@@ -739,6 +759,35 @@ export function ResultsGrid({
     return out;
   }, [columns, columnDisplay, useLogicalNames, liveWidths, storedWidths]);
 
+  // ── getRowId: prefer the synthetic `__rowKey` injected by the flattener
+  //    (parent-PK alone is no longer unique once collection expands fan
+  //    rows out). Falls back to the entity's primary key, then a JSON
+  //    fingerprint. ──
+  const getRowId = useCallback(
+    (item: Record<string, unknown>) => {
+      const synthetic = item[ROW_KEY];
+      if (typeof synthetic === 'string') return synthetic;
+      const pk = rootTable?.primaryKey;
+      if (pk && typeof item[pk] === 'string') return item[pk] as string;
+      // Final fallback — rare; only when both __rowKey and PK are missing.
+      return JSON.stringify(item).slice(0, 64);
+    },
+    [rootTable?.primaryKey],
+  );
+
+  // ── Only listed rows stay selected (#413) ──
+  // A search or column filter that hides a selected row drops it from the
+  // selection, so the footer count, Open in Dataverse and any later bulk
+  // action all mean the rows that are ticked on screen.
+  useEffect(() => {
+    setSelectedItems((prev) => {
+      if (prev.size === 0) return prev;
+      const listed = new Set<string | number>(rows.map(getRowId));
+      const kept = new Set([...prev].filter((id) => listed.has(id)));
+      return kept.size === prev.size ? prev : kept;
+    });
+  }, [rows, getRowId]);
+
   // ── Export view: the grid's columns + rows, so export matches the grid ──
   useEffect(() => {
     if (!onViewChange) return;
@@ -755,8 +804,58 @@ export function ResultsGrid({
         showsRaw: isTwin || valueMode === 'raw',
       };
     });
-    onViewChange({ columns: exportColumns, rows });
-  }, [onViewChange, columns, columnDisplay, useLogicalNames, valueMode, rows]);
+    // The selected listed rows' primary IDs, for "Open in Dataverse" (#293,
+    // #413), with the table whose form opens each one (#422).
+    const pk = rootTable?.primaryKey;
+    const intersect = rootTable?.isIntersect;
+    const selectedRecords: { id: string; table?: string }[] = [];
+    if (pk && selectedItems.size > 0) {
+      // De-duplicated: a collection $expand fans one record out over several rows.
+      const seen = new Set<string>();
+      for (const r of rows) {
+        const id = r[pk];
+        if (typeof id !== 'string' || seen.has(id) || !selectedItems.has(getRowId(r))) continue;
+        seen.add(id);
+        selectedRecords.push({ id, table: formTableFor(table, r, intersect) });
+      }
+    }
+    const selectedRecordIds = selectedRecords.map((r) => r.id);
+    // Rows without a primary ID ($apply, aggregates) or without a form don't offer it.
+    const canOpenRecords =
+      !!pk && allRows.some((r) => typeof r[pk] === 'string' && !!formTableFor(table, r, intersect));
+    const shown = new Set(shownKeys);
+    const choices = columnKeys.map((key) => {
+      const info = columnDisplay.get(key);
+      return {
+        key,
+        label: (useLogicalNames ? info?.logicalName : info?.displayName) ?? key,
+        shown: shown.has(key),
+      };
+    });
+    onViewChange({
+      columns: exportColumns,
+      rows,
+      choices,
+      selectedRecordIds,
+      selectedRecords,
+      canOpenRecords,
+    });
+  }, [
+    onViewChange,
+    columns,
+    columnDisplay,
+    useLogicalNames,
+    valueMode,
+    rows,
+    columnKeys,
+    shownKeys,
+    allRows,
+    selectedItems,
+    getRowId,
+    table,
+    rootTable?.primaryKey,
+    rootTable?.isIntersect,
+  ]);
 
   // ── Selection ──
   const handleSelectionChange = useCallback(
@@ -765,22 +864,6 @@ export function ResultsGrid({
       onSelectionChange?.(Array.from(data.selectedItems).map(String));
     },
     [onSelectionChange],
-  );
-
-  // ── getRowId: prefer the synthetic `__rowKey` injected by the flattener
-  //    (parent-PK alone is no longer unique once collection expands fan
-  //    rows out). Falls back to the entity's primary key, then a JSON
-  //    fingerprint. ──
-  const getRowId = useCallback(
-    (item: Record<string, unknown>) => {
-      const synthetic = item[ROW_KEY];
-      if (typeof synthetic === 'string') return synthetic;
-      const pk = rootTable?.primaryKey;
-      if (pk && typeof item[pk] === 'string') return item[pk] as string;
-      // Final fallback — rare; only when both __rowKey and PK are missing.
-      return JSON.stringify(item).slice(0, 64);
-    },
-    [rootTable?.primaryKey],
   );
 
   // ── Row renderer: skeleton while user is fast-scrolling ──
@@ -832,7 +915,6 @@ export function ResultsGrid({
   // sanity-check the criteria they sent (e.g. spotting a typo in a filter
   // value) without leaving the Results tab.
   if (allRows.length === 0) {
-    const responseStatus = status?.code;
     return (
       <div
         className={styles.emptyState}
@@ -849,9 +931,8 @@ export function ResultsGrid({
             maxWidth: 520,
           }}
         >
-          {responseStatus === 200
-            ? 'The request succeeded but Dataverse returned zero rows. Check your $filter / $top — or try removing conditions to widen the result set.'
-            : 'The request returned no rows.'}
+          The request succeeded but Dataverse returned zero rows. Check your $filter / $top — or try
+          removing conditions to widen the result set.
         </div>
         {emptyActions && (
           <div
@@ -864,18 +945,6 @@ export function ResultsGrid({
             }}
           >
             {emptyActions}
-          </div>
-        )}
-        {status && (
-          <div
-            style={{
-              fontSize: tokens.fontSizeBase100,
-              fontFamily: tokens.fontFamilyMonospace,
-              color: tokens.colorNeutralForeground3,
-              marginTop: 8,
-            }}
-          >
-            HTTP {status.code} · {status.ms} ms · {(status.bytes / 1024).toFixed(1)} KB
           </div>
         )}
       </div>
@@ -962,68 +1031,56 @@ export function ResultsGrid({
           )}
         </div>
 
-        {/* Info bar — status + size + row count + selection (moved from top strip per UX feedback) */}
-        <div className={styles.infoBar}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            {status && (
-              <StatusPill
-                status={status.code >= 400 ? 'danger' : status.code >= 300 ? 'warning' : 'success'}
-                code={status.code}
-                ms={status.ms}
-              />
-            )}
-            {status && (
-              <span style={{ color: tokens.colorNeutralForeground3 }}>
-                {(status.bytes / 1024).toFixed(1)} KB
-              </span>
-            )}
-            <span>
-              <strong>{recordCount.toLocaleString()}</strong> row{recordCount === 1 ? '' : 's'}
+        {/* Footer — the grid's own state only: expanded lines, filters,
+            loading more pages, selection. Status, size and row counts are in
+            the summary bar at the top (#290). */}
+        {(allRows.length !== recordCount ||
+          filtering ||
+          isLoadingMore ||
+          selectedItems.size > 0 ||
+          hasCustomWidths) && (
+          <div className={styles.infoBar}>
+            <span
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}
+            >
               {allRows.length !== recordCount && (
-                <>
-                  {' '}
-                  · <strong>{allRows.length.toLocaleString()}</strong> grid lines with expanded
+                <span>
+                  <strong>{allRows.length.toLocaleString()}</strong> grid lines with expanded
                   records
-                </>
+                </span>
               )}
               {filtering && (
-                <>
-                  {' · '}
+                <span>
                   <span className={styles.filtered}>
                     Filtered: {rows.length.toLocaleString()} of {allRows.length.toLocaleString()}{' '}
                     loaded {allRows.length === recordCount ? 'rows' : 'grid lines'}
                     {hasMore ? ' (more pages not loaded)' : ''}
-                  </span>{' '}
+                  </span>
+                  {/* Row search only reads the columns the grid shows (#292, #422). */}
+                  {searchSkipsHidden && <span> · hidden columns not searched</span>}{' '}
                   <Link onClick={clearFilters}>Clear filters</Link>
-                </>
+                </span>
               )}
-              {serverTotal != null && serverTotal >= 0 && (
-                <>
-                  {' '}
-                  · server total <strong>{serverTotal.toLocaleString()}</strong>
-                </>
-              )}
-              {hasMore && !isLoadingMore && ' · more available'}
               {isLoadingMore && (
                 <span className={styles.loadingMore}>
                   <Spinner size="tiny" /> Loading more…
                 </span>
               )}
             </span>
-          </span>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
-            {selectedItems.size > 0 && (
-              <span>
-                <strong>{selectedItems.size}</strong> selected
-              </span>
-            )}
-            {hasCustomWidths && (
-              <Link as="button" onClick={resetColumnWidths}>
-                Reset column widths
-              </Link>
-            )}
-          </span>
-        </div>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+              {selectedItems.size > 0 && (
+                <span>
+                  <strong>{selectedItems.size}</strong> selected
+                </span>
+              )}
+              {hasCustomWidths && (
+                <Link as="button" onClick={resetColumnWidths}>
+                  Reset column widths
+                </Link>
+              )}
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -55,6 +55,7 @@ import { ModeShell } from '../shell/ModeShell';
 import { notify } from '../shell/dialogs';
 import { useStudioStyles } from '../primitives/styles';
 import { PaneHead } from '../editors/PaneHead';
+import { FirstStep } from '../primitives/FirstStep';
 import { TargetEditor } from '../editors/TargetEditor';
 import { ImageColumnPicker } from '../editors/BinaryColumnPickers';
 import { BinarySourceCard } from '../editors/BinarySourceCard';
@@ -105,6 +106,7 @@ import { useModeDraft, useStashModeDraft } from '../state/modeDrafts';
 import { usePublishSaveContext } from '../state/SaveContext';
 import { useLatestCallback } from '../primitives/useLatestCallback';
 import { invalidUrlPartReason } from '../primitives/urlParts';
+import { recordStatus } from '../primitives/clauseStatus';
 import { addRun, useRecentRuns } from '../state/runHistory';
 import { recordInitials } from '../primitives/recordInitials';
 
@@ -423,7 +425,8 @@ export function ManageImageMode({ themeMode }: { themeMode: ThemeMode }) {
           icon: Table20Regular,
           iconFilled: Table20Filled,
           label: state.recordId ? `${tbl?.displayName ?? ''} (selected)` : 'Pick a record',
-          badge: state.recordId ? '✓' : null,
+          // The one badge rule (#296, #417), as the drawer's blockers say it.
+          status: recordStatus(state.recordId, !!tbl),
           badgeAppearance: 'ghost' as const,
           dirty: state.dirty.has('target'),
         },
@@ -638,6 +641,17 @@ export function ManageImageMode({ themeMode }: { themeMode: ThemeMode }) {
     case 'preview':
       pane = (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {/* Every pane opens with its title (#301). */}
+          <PaneHead
+            icon={Image20Filled}
+            title="Image preview"
+            sub="The record's image, and what this request does to it."
+            group="binary"
+          />
+          {/* Opens here (#224); until a table is picked, Step 1 leads to Target (#297). */}
+          {!state.table && (
+            <FirstStep step="Choose a table" onStart={() => setActivePath('target')} />
+          )}
           <OperationBanner state={state} imageCol={imageCol} />
           <PreviewCard
             state={state}

@@ -23,7 +23,7 @@
 //   https://learn.microsoft.com/en-us/power-apps/developer/data-platform/webapi/reference/merge
 //   https://learn.microsoft.com/en-us/power-apps/developer/data-platform/webapi/merge-entity-using-web-api
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Table20Filled,
   PersonAccounts20Regular,
@@ -57,11 +57,11 @@ import { ModeShell } from '../shell/ModeShell';
 import { notify } from '../shell/dialogs';
 import { useStudioStyles } from '../primitives/styles';
 import { PaneHead } from '../editors/PaneHead';
+import { FirstStep } from '../primitives/FirstStep';
 import { MergeFieldDiff } from '../editors/MergeFieldDiff';
 import { HeadersEditor, defaultWriteHeaders, headerItemsToObject } from '../editors/HeadersEditor';
 import { BypassEditor, summarize as summarizeBypass } from '../editors/BypassEditor';
 import { detectBypassAdvisories } from '../engine/bypassAdvisories';
-import { detectUnsentHeaderAdvisories } from '../engine/hostHeaderAdvisories';
 import { disabledReasonFromAdvisories, type Advisory } from '../primitives/advisories';
 import { RecordPicker } from '../primitives/RecordPicker';
 import { CodeView } from '../views/CodeView';
@@ -94,6 +94,7 @@ import { useModeDraft, useStashModeDraft } from '../state/modeDrafts';
 import { usePublishSaveContext } from '../state/SaveContext';
 import { useLatestCallback } from '../primitives/useLatestCallback';
 import { isRecordGuid } from '../primitives/guid';
+import { recordStatus } from '../primitives/clauseStatus';
 import { addRun, useRecentRuns } from '../state/runHistory';
 import { composeHeaderItems } from '../engine/requestHeaders';
 
@@ -367,10 +368,7 @@ export function MergeMode({ themeMode }: { themeMode: ThemeMode }) {
 
   // ── Advisories — bypass family + GUID validation + same-record guard ──
   const advisories = useMemo<Advisory[]>(() => {
-    const out: Advisory[] = [
-      ...detectBypassAdvisories(state.bypass, 'bypass'),
-      ...detectUnsentHeaderAdvisories({ op: 'merge', bypass: state.bypass }),
-    ];
+    const out: Advisory[] = [...detectBypassAdvisories(state.bypass, 'bypass')];
     if (state.targetId && !isValidGuid(state.targetId)) {
       out.push({
         id: 'merge-bad-target-guid',
@@ -473,7 +471,8 @@ export function MergeMode({ themeMode }: { themeMode: ThemeMode }) {
           icon: PersonAccounts20Regular,
           iconFilled: PersonAccounts20Filled,
           label: 'Master (survives)',
-          badge: state.targetId ? '✓' : null,
+          // The one badge rule (#296, #417), as the drawer's blockers say it.
+          status: recordStatus(state.targetId, !!tbl),
           badgeAppearance: 'ghost' as const,
           dirty: state.dirty.has('target') || state.dirty.has('entity'),
         },
@@ -489,7 +488,7 @@ export function MergeMode({ themeMode }: { themeMode: ThemeMode }) {
           icon: BranchFork20Regular,
           iconFilled: BranchFork20Filled,
           label: 'Subordinate record',
-          badge: state.subordinateId ? '✓' : null,
+          status: recordStatus(state.subordinateId, !!tbl),
           badgeAppearance: 'ghost' as const,
           dirty: state.dirty.has('subordinate'),
         },
@@ -1005,6 +1004,9 @@ function EntityPane({
   // the user's entity scope (default: publisher solutions, none picked yet)
   // must not hide them — it left this dropdown empty on a fresh install (#97).
   const { allEntities, allLoading } = useScopedEntities();
+  // The Entity list opens from the first-step button (#297).
+  const [listOpen, setListOpen] = useState(false);
+  const listRef = useRef<HTMLInputElement>(null);
   // Cross-reference the docs-supported logical names against the live
   // entity list — so we show the env's actual display names (which can be
   // customized) and skip entities the env doesn't have provisioned (lead /
@@ -1020,10 +1022,20 @@ function EntityPane({
     <div>
       <PaneHead
         icon={Table20Filled}
-        title="Merge entity type"
+        title="Target"
         sub={`Pick the table to merge. The Merge action is restricted to ${MERGE_SUPPORTED_LABEL}.`}
         group="write"
       />
+      {/* Until a table is picked: what Merge does, and Step 1 (#297). */}
+      {!state.table && (
+        <FirstStep
+          step="Choose a table"
+          onStart={() => {
+            listRef.current?.focus();
+            setListOpen(true);
+          }}
+        />
+      )}
       <div style={{ maxWidth: 560 }}>
         <Field
           label="Entity"
@@ -1036,6 +1048,9 @@ function EntityPane({
           }
         >
           <Combobox
+            ref={listRef}
+            open={listOpen}
+            onOpenChange={(_, d) => setListOpen(d.open)}
             value={tbl?.displayName ?? ''}
             selectedOptions={[state.table]}
             onOptionSelect={(_, d) => {

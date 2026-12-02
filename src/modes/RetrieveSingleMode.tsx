@@ -76,6 +76,7 @@ import { useLatestCallback } from '../primitives/useLatestCallback';
 import { takeModeHandoff, useImportedRequest } from '../state/modeHandoff';
 import type { Advisory } from '../primitives/advisories';
 import { isRecordGuid } from '../primitives/guid';
+import { recordStatus } from '../primitives/clauseStatus';
 import { addRun, useRecentRuns } from '../state/runHistory';
 import { importRetrieveSingle } from '../engine/curlImport/applyImport';
 
@@ -428,10 +429,8 @@ export function RetrieveSingleMode({ themeMode }: { themeMode: ThemeMode }) {
           icon: Table20Regular,
           iconFilled: Table20Filled,
           label: state.recordId ? `${tbl?.displayName ?? ''} (selected)` : 'Pick a record',
-          badge: state.recordId ? (isValidGuid(state.recordId) ? '✓' : '⚠') : null,
-          badgeAppearance: 'ghost' as const,
-          badgeColor:
-            state.recordId && !isValidGuid(state.recordId) ? ('danger' as const) : undefined,
+          // Same states as the drawer's "No record selected" / "Invalid record id".
+          status: recordStatus(state.recordId, !!state.table),
           dirty: state.dirty.has('target'),
         },
       ],
