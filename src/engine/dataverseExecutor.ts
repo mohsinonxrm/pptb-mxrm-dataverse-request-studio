@@ -17,6 +17,12 @@
 // consistency, bypass; #109), and reads a `Prefer` that keeps the host's
 // annotations (`readHeaders`).
 //
+// Three shapes the typed calls can't express go as a one-part `$batch`
+// through `dvHost.rawRequest` (#225): Update by PUT of one column, Delete of
+// one column's value, and Upsert by alternate key. Their part carries the
+// headers the Code tab shows (`toRawPartHeaders`), and the result is the
+// operation's real status and response headers (`fromRaw`).
+//
 // What's expressly NOT implemented:
 //   - Binary (file/image) chunked upload — host doesn't expose this API.
 //     ManageFile / ManageImage modes return `host-not-supported` from the
@@ -31,7 +37,16 @@
 //      so `ResultsView` rendering doesn't need to know which executor
 //      ran.
 
-import { dvHost, HostNotAvailableError } from '../host/pptbBridge';
+import {
+  dvHost,
+  HostNotAvailableError,
+  type ConnectionTarget,
+  type RawRequest,
+  type RawResponse,
+} from '../host/pptbBridge';
+import { stripApiPrefix } from '../host/batchUrl';
+import { findTable } from '../metadata/metadata';
+import { preferToHeaderString } from '../editors/PreferEditor';
 import { metadata } from '../host/metadataProvider';
 import { cleanHostMessage } from './hostErrorText';
 import { jsonBytes } from './byteSize';
@@ -45,6 +60,9 @@ import {
   buildMergeBody,
   buildAssociateRequests,
   buildDisassociateRequests,
+  buildUpdate,
+  buildUpsert,
+  buildDelete,
   PATCH_EXISTING_HEADERS,
 } from './urlBuilder';
 import {
@@ -81,7 +99,9 @@ import { actions } from '../host/csdlProvider';
 import {
   allowedHeaders,
   impersonationProblem,
+  isImpersonationHeader,
   readRequestHeaders,
+  toRawPartHeaders,
   toWireHeaders,
 } from './requestHeaderPolicy';
 
@@ -107,10 +127,19 @@ export interface ExecResult {
   ok: boolean;
   outcome: ExecOutcome;
   body: unknown;
-  /** Response headers. The PPTB host doesn't expose them, so this is `{}`
-   *  for every live result; the Headers tab says so instead of showing
-   *  made-up values. */
+  /** Response headers. The typed PPTB calls don't expose them, so this is
+   *  `{}` for their results and the Headers tab says so instead of showing
+   *  made-up values. A request sent as a one-part `$batch` (`transport:
+   *  'batch'`, #225) carries the part's real response headers, names
+   *  lowercased. */
   headers: Record<string, string>;
+  /** `'batch'` when the request went as a one-part `$batch` through
+   *  `dvHost.rawRequest` (#225), so `headers` are the part's own. Absent for
+   *  the typed calls. */
+  transport?: 'batch';
+  /** The outer `$batch` response's `x-ms-*` headers ToolBox passes through
+   *  (dop hint, rate-limit burst / time remaining), when present (#225). */
+  batchHeaders?: Record<string, string>;
   /** Associate / Disassociate on a collection-valued nav property: one
    *  entry per target, in request order (#99). Absent for every other op. */
   targets?: RelateTargetResult[];
@@ -119,6 +148,11 @@ export interface ExecResult {
   /** Count only (#272): Dataverse stopped counting at its limit (5,000, or
    *  500 for elastic tables). Absent when the response didn't say. */
   countLimitExceeded?: boolean;
+  /** The impersonation header the request sent (`MSCRMCallerID` or
+   *  `CallerObjectId`) when Dataverse answered that the user it names
+   *  doesn't exist (#431). Only the header's name: the id stays out of
+   *  results. Absent for every other result. */
+  impersonatedUserNotFound?: string;
 }
 
 /**
@@ -221,6 +255,24 @@ export const HEADER_REJECTED_CODE = 'DRS.HeaderRejected';
 const CONSENT_DECLINED_RE = /additional headers were rejected|header consent/i;
 const HEADER_INVALID_RE =
   /invalid dataverse header|conflicting duplicate dataverse header|additional dataverse headers/i;
+
+/** `error.code` on the ExecResult when ToolBox stopped reading a response
+ *  larger than its limit (16 MB on the `$batch` path, 128 MB for the typed
+ *  calls; #225). */
+export const RESPONSE_TOO_LARGE_CODE = 'DRS.ResponseTooLarge';
+/** `error.code` on the ExecResult when ToolBox couldn't parse the `$batch`
+ *  response, so whether the request ran is unknown (#225). */
+export const BATCH_RESPONSE_UNREADABLE_CODE = 'DRS.BatchResponseUnreadable';
+
+// ToolBox's size check while reading a response: "Dataverse response exceeds
+// the maximum size (16 MB)" (desktop-app dataverseManager.ts). Its parser's
+// "Malformed Dataverse batch response: …" means it couldn't read the
+// multipart answer (dataverseBatch.ts).
+const RESPONSE_TOO_LARGE_RE = /exceeds the maximum size/i;
+const SIZE_LIMIT_RE = /exceeds the maximum size \((\d+(?:\.\d+)?\s*[KMG]B)\)/i;
+const BATCH_UNREADABLE_RE = /malformed dataverse batch response/i;
+// The `$batch` host calls name themselves in the error ("Dataverse executeBatch failed: …").
+const BATCH_CALL_RE = /\bexecute(?:Batch|Transaction)\b|\$batch/i;
 
 // PPTB rejects failed Dataverse calls with a plain `Error` whose message is
 // `<code>: <message>` (or `HTTP <status>: <body>` when the response has no
@@ -337,11 +389,77 @@ export function mapError(
       ms,
     );
   }
+  if (RESPONSE_TOO_LARGE_RE.test(message)) {
+    const limit = SIZE_LIMIT_RE.exec(message)?.[1];
+    const what = BATCH_CALL_RE.test(rawMessage)
+      ? `The response is too large for the $batch path (${limit ?? '16 MB'}), so ` +
+        `Power Platform ToolBox stopped reading it. The request may have run in Dataverse.`
+      : `The response is too large for Power Platform ToolBox${limit ? ` (${limit})` : ''}, ` +
+        `so it stopped reading it. Ask for less: fewer columns in $select, or a smaller page size.`;
+    return failure(
+      0,
+      { code: RESPONSE_TOO_LARGE_CODE, message: `${what} Host message: ${message}`, ...raw },
+      ms,
+      'Response too large',
+    );
+  }
+  if (BATCH_UNREADABLE_RE.test(message)) {
+    return failure(
+      0,
+      {
+        code: BATCH_RESPONSE_UNREADABLE_CODE,
+        message:
+          `Power Platform ToolBox couldn't read Dataverse's answer; the request may have run. ` +
+          `Check the record before you Execute again. Host message: ${message}`,
+        ...raw,
+      },
+      ms,
+      'Response unreadable',
+    );
+  }
   // 0 = the host didn't say. Better than a made-up 500 for what is usually
   // a 400-class rejection.
   const status = e.statusCode ?? e.status ?? statusFromMessage(message) ?? 0;
   const code = e.code ?? dataverseCodeIn(message);
-  return failure(status, { code, message, ...raw }, ms);
+  const result = failure(status, { code, message, ...raw }, ms);
+  const caller = impersonatedUserNotFound(sentHeaders, status, code, message);
+  return caller ? { ...result, impersonatedUserNotFound: caller } : result;
+}
+
+const OBJECT_DOES_NOT_EXIST = '0x80040217';
+const GUID_IN_TEXT_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+
+/**
+ * The impersonation header whose user Dataverse couldn't find (#431), or
+ * null. Dataverse answers 404 / 0x80040217 both for a missing record and for
+ * a caller that isn't a user ("systemuser With Id = … Does Not Exist"), so
+ * it's only the caller when the request sent an impersonation header and
+ * the message names the caller's id, or names `systemuser` with no id at
+ * all (a missing systemuser *record* names the record's id, not the caller's).
+ */
+export function impersonatedUserNotFound(
+  sentHeaders: Record<string, string> | undefined,
+  status: number,
+  code: string | undefined,
+  message: string,
+): string | null {
+  const objectMissing = code?.toLowerCase() === OBJECT_DOES_NOT_EXIST;
+  if (!sentHeaders || !(status === 404 || objectMissing)) return null;
+  const row = Object.entries(sentHeaders).find(([name]) => isImpersonationHeader(name));
+  if (!row) return null;
+  const [name, value] = row;
+  const callerId = value.trim().toLowerCase();
+  const ids = (message.match(GUID_IN_TEXT_RE) ?? []).map((id) => id.toLowerCase());
+  const namesCaller = callerId !== '' && ids.includes(callerId);
+  const namesSystemUser = objectMissing && /\bsystemuser\b/i.test(message) && ids.length === 0;
+  // What PPTB 1.2.8 reports for a caller that isn't a user: a bare "HTTP 404"
+  // with no Dataverse error body. A missing record always carries Dataverse's
+  // code (0x80040217), so a 404 without a code is the caller (#431, verified
+  // live 2026-11-22).
+  const bare404 = status === 404 && !code && ids.length === 0;
+  if (!namesCaller && !namesSystemUser && !bare404) return null;
+  // The header as the docs spell it, whatever case it was typed in.
+  return /^callerobjectid$/i.test(name.trim()) ? 'CallerObjectId' : 'MSCRMCallerID';
 }
 
 function ok(status: number, body: unknown, ms: number): ExecResult {
@@ -357,6 +475,57 @@ function ok(status: number, body: unknown, ms: number): ExecResult {
     // The host returns parsed bodies only — no response headers to show.
     headers: {},
   };
+}
+
+/** The Dataverse error in a part's body (`{ error: { code, message } }`), or null. */
+function dataverseErrorIn(
+  body: unknown,
+): ({ code?: string; message: string } & Record<string, unknown>) | null {
+  if (!body || typeof body !== 'object') return null;
+  const error = (body as { error?: unknown }).error;
+  if (!error || typeof error !== 'object') return null;
+  const e = error as Record<string, unknown>;
+  if (typeof e.message !== 'string') return null;
+  return { ...e, code: typeof e.code === 'string' ? e.code : undefined, message: e.message };
+}
+
+/**
+ * Map what Dataverse answered to a one-part `$batch` (`dvHost.rawRequest`,
+ * #225) onto an ExecResult. The status is the operation's real one: 2xx and
+ * 304 (a conditional GET whose row hasn't changed) are successes, anything
+ * else a failure carrying the Dataverse error from the body. `headers` are
+ * the part's response headers, so a part-level 429 keeps `retry-after`.
+ * `sentHeaders` are the part's request headers: a failure that names the
+ * impersonated caller is marked as such, as for the typed calls (#431).
+ */
+export function fromRaw(
+  r: RawResponse,
+  ms: number,
+  sentHeaders?: Record<string, string>,
+): ExecResult {
+  const extra = {
+    headers: r.headers ?? {},
+    transport: 'batch' as const,
+    ...(r.batchHeaders ? { batchHeaders: r.batchHeaders } : {}),
+  };
+  if ((r.status >= 200 && r.status < 300) || r.status === 304) {
+    return {
+      ...ok(r.status, r.body ?? null, ms),
+      statusText: r.statusText || STATUS_TEXT[r.status] || 'OK',
+      ok: true,
+      outcome: 'ok',
+      ...extra,
+    };
+  }
+  const reported = dataverseErrorIn(r.body);
+  const text = typeof r.body === 'string' ? r.body.trim() : '';
+  const error = reported ?? {
+    code: text ? dataverseCodeIn(text) : undefined,
+    message: text || r.statusText || `HTTP ${r.status}`,
+  };
+  const result = { ...failure(r.status, error, ms, r.statusText || undefined), ...extra };
+  const caller = impersonatedUserNotFound(sentHeaders, r.status, error.code, error.message);
+  return caller ? { ...result, impersonatedUserNotFound: caller } : result;
 }
 
 /** Returned by the binary modes — host doesn't expose chunked upload. */
@@ -389,6 +558,26 @@ async function timed<T>(
 }
 
 /**
+ * Send one request as a one-part `$batch` (`dvHost.rawRequest`, #225). The
+ * part carries what the Code tab shows: the mode's composed headers plus
+ * the Prefer its pane composes, minus what a part doesn't need
+ * (`toRawPartHeaders`). With no headers left the part has none, and the
+ * host doesn't prompt. `req.path` is the Code tab's relative URL.
+ */
+async function sendRaw(
+  req: Omit<RawRequest, 'headers'>,
+  composed: Record<string, string> | undefined,
+  prefer: string | null,
+): Promise<ExecResult> {
+  if (!req.path) return mapError({ statusCode: 400, message: 'Pick a target table first.' }, 0);
+  const part = toRawPartHeaders(prefer ? { ...composed, Prefer: prefer } : composed);
+  const sent = Object.keys(part).length > 0 ? part : undefined;
+  const res = await timed(() => dvHost.rawRequest(sent ? { ...req, headers: sent } : req), sent);
+  if (isExecResult(res)) return res;
+  return fromRaw(res.value, res.ms, sent);
+}
+
+/**
  * Headers that can't be sent as they are, so the request isn't (#109):
  * impersonation that isn't one user's id (both headers on, or the presets'
  * all-zero placeholder).
@@ -403,6 +592,12 @@ export function refuseHeaderProblems(headers?: Record<string, string>): ExecResu
 export function sendable(headers?: Record<string, string>): Record<string, string> | undefined {
   return toWireHeaders(headers);
 }
+
+/**
+ * The connection argument of a host call (#231): only when one is named, so
+ * a call to the primary is made exactly as before.
+ */
+const on = (target?: ConnectionTarget): [] | [ConnectionTarget] => (target ? [target] : []);
 
 function isExecResult(x: unknown): x is ExecResult {
   return typeof x === 'object' && x !== null && 'ok' in x && 'status' in x;
@@ -422,8 +617,9 @@ function isExecResult(x: unknown): x is ExecResult {
 export function readHeaders(
   headers: Record<string, string> | undefined,
   maxpagesize: number | null | undefined,
+  trackChanges = false,
 ): Record<string, string> | undefined {
-  return readRequestHeaders(headers, maxpagesize);
+  return readRequestHeaders(headers, maxpagesize, trackChanges);
 }
 
 /** `readHeaders` with only a page size — kept for the paging callers and tests (#219). */
@@ -437,14 +633,19 @@ const sendsPageSize = (h: Record<string, string> | undefined) =>
 export async function executeRetrieveMultiple(
   s: RetrieveMultipleState,
   composed?: Record<string, string>,
+  target?: ConnectionTarget,
 ): Promise<ExecResult> {
   const dropped = refuseHeaderProblems(composed);
   if (dropped) return dropped;
-  if (s.countOnly) return executeCount(s, composed);
-  const headers = readHeaders(composed, s.prefer.maxpagesize);
+  if (s.countOnly) return executeCount(s, composed, target);
+  // Change tracking (#233) asks for a delta link with `odata.track-changes`.
+  const headers = readHeaders(composed, s.prefer.maxpagesize, !!s.prefer.trackChanges);
   // The page size goes on the wire, so `$top` is left out, as in the Code tab (#219).
   const built = buildRetrieveMultiple(s);
-  const res = await timed(() => dvHost.queryData(built.relativeNoBase, headers), headers);
+  const res = await timed(
+    () => dvHost.queryData(built.relativeNoBase, headers, ...on(target)),
+    headers,
+  );
   if (isExecResult(res)) return res;
   return ok(200, res.value, res.ms);
 }
@@ -470,13 +671,17 @@ export function readCount(body: unknown): { count: number; limitExceeded?: boole
 async function executeCount(
   s: RetrieveMultipleState,
   composed?: Record<string, string>,
+  target?: ConnectionTarget,
 ): Promise<ExecResult> {
   const sent = readHeaders(composed, null);
   // Sent headers replace the host's own Prefer, which asks for every
   // annotation; ask again for the one that says the count is capped.
   const headers = sent ? { ...sent, Prefer: COUNT_ONLY_PREFER } : undefined;
   const built = buildRetrieveMultiple(s);
-  const res = await timed(() => dvHost.queryData(built.relativeNoBase, headers), headers);
+  const res = await timed(
+    () => dvHost.queryData(built.relativeNoBase, headers, ...on(target)),
+    headers,
+  );
   if (isExecResult(res)) return res;
   const read = readCount(res.value);
   if (!read) {
@@ -515,6 +720,7 @@ function refuseUrlParts(
 export async function executeRetrieveSingle(
   s: RetrieveSingleState,
   composed?: Record<string, string>,
+  target?: ConnectionTarget,
 ): Promise<ExecResult> {
   const dropped = refuseHeaderProblems(composed);
   if (dropped) return dropped;
@@ -528,7 +734,10 @@ export async function executeRetrieveSingle(
   // — for /accounts(id) it returns the single record as the first element.
   // Cast through unknown so TS lets us index a typed array shape that's
   // really just the OData response we know is a singleton in this code path.
-  const res = await timed(() => dvHost.queryData(built.relativeNoBase, headers), headers);
+  const res = await timed(
+    () => dvHost.queryData(built.relativeNoBase, headers, ...on(target)),
+    headers,
+  );
   // The host rejects every non-2xx, so a matching If-None-Match arrives as a
   // failed 304. That's the answer the header asks for: the row hasn't
   // changed since that etag.
@@ -539,6 +748,27 @@ export async function executeRetrieveSingle(
   const v = res.value as unknown;
   const row = Array.isArray(v) ? (v[0] ?? null) : v && typeof v === 'object' ? v : null;
   return ok(row ? 200 : 404, row, res.ms);
+}
+
+/**
+ * Read one whole row by its path (`/accounts(<id>)`, or an alternate key),
+ * for Before and after (#231): no headers, so no consent prompt, and the
+ * same row handling as Retrieve Single. A missing row is a failed 404.
+ */
+export async function executeReadRow(path: string): Promise<ExecResult> {
+  const res = await timed(() => dvHost.queryData(path));
+  if (isExecResult(res)) return res;
+  // Some host builds wrap a single row as `{ value: <row> }` (see Update's
+  // original-row fetch): unwrap that, and only that.
+  const raw = res.value as unknown;
+  const wrapped =
+    raw && typeof raw === 'object' && !Array.isArray(raw) && Object.keys(raw).join() === 'value'
+      ? (raw as { value: unknown }).value
+      : raw;
+  const v = wrapped;
+  const row = Array.isArray(v) ? (v[0] ?? null) : v && typeof v === 'object' ? v : null;
+  if (!row) return mapError({ statusCode: 404, message: 'No row was returned.' }, res.ms);
+  return ok(200, row, res.ms);
 }
 
 export async function executeNextLink(
@@ -553,25 +783,23 @@ export async function executeNextLink(
  * pulled out of a previous response). The host's `queryData` takes a path
  * relative to `/api/data/v9.2/`, so we strip the scheme/host/api/version
  * prefix before calling. Used by ResultsGrid's infinite scroll +
- * Retrieve-All command. `maxpagesize` and `composed` are the page size and
- * headers the first page was requested with; every later page sends them
- * too (#219, #109).
+ * Retrieve-All command, and Get changes with an `@odata.deltaLink` (#233).
+ * `maxpagesize`, `composed` and `trackChanges` are the page size, headers
+ * and change tracking the first page was requested with; every later page
+ * sends them too (#219, #109). A delta link is sent without
+ * `odata.track-changes`, as in Dataverse's own example.
  */
 export async function executeAbsoluteUrl(
   url: string,
   maxpagesize?: number | null,
   composed?: Record<string, string>,
+  trackChanges = false,
 ): Promise<ExecResult> {
   const dropped = refuseHeaderProblems(composed);
   if (dropped) return dropped;
-  const headers = readHeaders(composed, maxpagesize);
-  let path = url;
-  const apiIdx = path.indexOf('/api/data/');
-  if (apiIdx >= 0) {
-    path = path.slice(apiIdx + '/api/data/'.length);
-    const slash = path.indexOf('/');
-    if (slash >= 0) path = path.slice(slash + 1);
-  }
+  const headers = readHeaders(composed, maxpagesize, trackChanges);
+  // The same prefix stripping as a `$batch` part's URL (#225).
+  const path = stripApiPrefix(url);
   const res = await timed(() => dvHost.queryData(path, headers), headers);
   if (isExecResult(res)) return res;
   return ok(200, res.value, res.ms);
@@ -580,6 +808,7 @@ export async function executeAbsoluteUrl(
 export async function executePredefined(
   s: PredefinedQueryState,
   composed?: Record<string, string>,
+  target?: ConnectionTarget,
 ): Promise<ExecResult> {
   const dropped = refuseHeaderProblems(composed);
   if (dropped) return dropped;
@@ -619,7 +848,7 @@ export async function executePredefined(
     collection = `${src.entitySetName}(${r.recordId})/${r.navProperty}`;
   }
   const path = `${collection}?${param}=${s.queryId}${top}`;
-  const res = await timed(() => dvHost.queryData(path, headers), headers);
+  const res = await timed(() => dvHost.queryData(path, headers, ...on(target)), headers);
   if (isExecResult(res)) return res;
   return ok(200, res.value, res.ms);
 }
@@ -629,12 +858,13 @@ export async function executePredefined(
 export async function executeCreate(
   s: CreateState,
   headers?: Record<string, string>,
+  target?: ConnectionTarget,
 ): Promise<ExecResult> {
   const dropped = refuseHeaderProblems(headers);
   if (dropped) return dropped;
   const body = buildCreateBody(s);
   const wire = sendable(headers);
-  const res = await timed(() => dvHost.create(s.table, body, wire), wire);
+  const res = await timed(() => dvHost.create(s.table, body, wire, ...on(target)), wire);
   if (isExecResult(res)) return res;
   return ok(201, res.value, res.ms);
 }
@@ -723,23 +953,18 @@ export async function executeUpdate(
   if (!s.recordId) return mapError({ statusCode: 400, message: 'Pick a record to update.' }, 0);
   const refused = refuseUrlParts([['Record id', s.recordId]]);
   if (refused) return refused;
-  // CRITICAL: PUT single-column (PUT /<entityset>(<id>)/<column> with body
-  // `{ value: <scalar> }`) is a real Web API pattern but PPTB's
-  // dataverseAPI.update is PATCH-only — there's no raw-request hook for the
-  // property-path URL. If we silently fell through to PATCH here we'd write
-  // a different shape than DRS authored (and what the URL bar / Code tab
-  // promise). Fail loud and direct the user to PATCH-one-field instead.
+  // PUT of one column (`PUT /<set>(<id>)/<column>`, body `{ "value": … }`):
+  // the host's `update()` only PATCHes the row, so it goes as a one-part
+  // `$batch` (#225). The Prefer pane is hidden for PUT, so no Prefer is sent.
   if (s.method === 'PUT') {
-    return mapError(
-      {
-        statusCode: 400,
-        message:
-          "PUT single-column (PUT /<entityset>(<id>)/<column>) isn't supported by the PPTB host. " +
-          "Its dataverseAPI.update is PATCH-only; there's no raw-request hook for property-path URLs. " +
-          'To set one column from inside PPTB, switch back to PATCH and put a single field in the body. ' +
-          'To use the PUT pattern, copy the URL + body from the Code tab and run it outside PPTB.',
-      },
-      0,
+    if (!s.putColumn)
+      return mapError({ statusCode: 400, message: 'Pick a column for the PUT.' }, 0);
+    const refusedColumn = refuseUrlParts([], [['Column', s.putColumn]]);
+    if (refusedColumn) return refusedColumn;
+    return sendRaw(
+      { method: 'PUT', path: buildUpdate(s).relativeNoBase, body: buildUpdateBody(s) },
+      headers,
+      null,
     );
   }
   const body = buildUpdateBody(s);
@@ -759,24 +984,33 @@ export async function executeUpsert(
 ): Promise<ExecResult> {
   const dropped = refuseHeaderProblems(headers);
   if (dropped) return dropped;
-  // The host's `update()` is PATCH semantics, addressed by logical name +
-  // GUID. For alt-key Upsert the address is `<entitySet>(<keyCol>='value')`
-  // and PPTB's dataverseAPI doesn't expose a raw-request hook for that
-  // URL shape. Same family of limitation as Delete-single-property and
-  // Update-PUT: we still author the correct URL + body, but Execute is
-  // gated by an advisory in UpsertMode pointing users to copy the
-  // request out for external execution.
+  // By alternate key (`PATCH /<set>(<keyCol>='value',…)`): the host's
+  // `update()` only addresses a row by GUID, so it goes as a one-part
+  // `$batch` (#225), with the URL, body and precondition the Code tab shows.
+  // Create-only / update-only arrive as `If-None-Match: *` / `If-Match: *`
+  // in the composed headers, as for the typed call. The pane's Prefer goes
+  // only when it asks for return=representation: its annotations alone
+  // change nothing on a 204, and would cost a consent prompt.
   if (s.key.kind === 'alternate') {
-    return mapError(
-      {
-        statusCode: 400,
-        message:
-          "Alternate-key Upsert (PATCH /<entityset>(<keyCol>='value')) isn't supported by the PPTB host — " +
-          'its dataverseAPI.update only accepts GUID addressing. ' +
-          'DRS authored the correct request — copy the URL + body from the Code tab and run it from outside PPTB ' +
-          '(Postman / curl / JS SDK / Power Automate).',
-      },
-      0,
+    const key = s.key;
+    const def = findTable(s.table)?.alternateKeys?.find((k) => k.name === key.keyName);
+    if (!def) {
+      return mapError(
+        { statusCode: 400, message: `Not sent: the alternate key "${key.keyName}" isn't loaded.` },
+        0,
+      );
+    }
+    const unset = def.columns.filter((c) => (key.keyValues[c] ?? '').trim() === '');
+    if (unset.length > 0) {
+      return mapError(
+        { statusCode: 400, message: `Fill in every alternate-key column (${unset.join(', ')}).` },
+        0,
+      );
+    }
+    return sendRaw(
+      { method: 'PATCH', path: buildUpsert(s).relativeNoBase, body: buildUpsertBody(s) },
+      headers,
+      s.prefer.returnRepresentation ? preferToHeaderString(s.prefer) : null,
     );
   }
   if (s.key.kind !== 'guid' || !s.key.recordId) {
@@ -807,24 +1041,15 @@ export async function executeDelete(
   if (!s.recordId) return mapError({ statusCode: 400, message: 'Pick a record to delete.' }, 0);
   const refused = refuseUrlParts([['Record id', s.recordId]]);
   if (refused) return refused;
-  // CRITICAL: single-property delete (DELETE /<entityset>(<id>)/<column>) is
-  // a real Web API pattern (per the docs) but PPTB's dataverseAPI surface
-  // only exposes a whole-row `delete(entityLogicalName, id)`. There is no
-  // generic raw-request method we can route a property-path DELETE through.
-  // If we called `dvHost.delete(table, id)` here in single-property mode,
-  // we'd silently whole-row-delete the record — which is exactly the bug
-  // the user reported. Fail loud instead.
+  // Clearing one column (`DELETE /<set>(<id>)/<column>`): the host's
+  // `delete()` only removes the whole row, which this must never fall back
+  // to, so it goes as a one-part `$batch` (#225).
   if (s.scope.kind === 'single-property') {
-    return mapError(
-      {
-        statusCode: 400,
-        message:
-          "Single-property DELETE (DELETE /<entityset>(<id>)/<column>) isn't supported by the PPTB host. " +
-          "Its dataverseAPI only does whole-row deletes; there's no raw-request hook for property-path URLs. " +
-          'DRS authored the correct request — copy the URL or the Code-tab fetch snippet and run it from outside PPTB (Postman, curl, the JS SDK, Power Automate, etc.).',
-      },
-      0,
-    );
+    const column = s.scope.column;
+    if (!column) return mapError({ statusCode: 400, message: 'Pick a column to clear.' }, 0);
+    const refusedColumn = refuseUrlParts([], [['Column', column]]);
+    if (refusedColumn) return refusedColumn;
+    return sendRaw({ method: 'DELETE', path: buildDelete(s).relativeNoBase }, headers, null);
   }
   const wire = sendable(headers);
   const res = await timed(() => dvHost.delete(s.table, s.recordId!, wire), wire);
@@ -1110,12 +1335,6 @@ export async function executeAssociate(
     [['Navigation property', navProperty]],
   );
   if (refused) return refused;
-  const reqs = buildAssociateRequests(s);
-  // Impersonation and bypass headers (#109).
-  const relate = allowedHeaders('relate', composed);
-  if (reqs.length === 0)
-    return mapError({ statusCode: 400, message: 'Pick at least one target.' }, 0);
-
   // Resolve cardinality so we pick the right PPTB host method:
   //   • Single-valued (N:1) → PATCH @odata.bind via dvHost.update
   //                           PPTB doesn't expose PUT $ref and the docs-
@@ -1123,6 +1342,16 @@ export async function executeAssociate(
   //   • Collection-valued    → POST $ref per target via dvHost.associate
   const tbl = metadata.peekTable(s.table) ?? (await metadata.getTable(s.table));
   const nav = tbl?.navigationProperties.find((n) => n.name === navProperty);
+  // The requests name the target's entity set: a saved or imported request
+  // (#230 follow-up) can run before anything loaded that table.
+  if (nav && !metadata.peekTable(nav.targetEntity))
+    await metadata.getTable(nav.targetEntity).catch(() => undefined);
+  const reqs = buildAssociateRequests(s);
+  // Impersonation and bypass headers (#109).
+  const relate = allowedHeaders('relate', composed);
+  if (reqs.length === 0)
+    return mapError({ statusCode: 400, message: 'Pick at least one target.' }, 0);
+
   const singleValued = nav?.cardinality === 'ManyToOne';
   const relatedEntity = nav?.targetEntity ?? '';
 
@@ -1247,6 +1476,7 @@ export async function executeDisassociate(
 export async function executeAction(
   s: ExecuteActionState,
   headers?: Record<string, string>,
+  target?: ConnectionTarget,
 ): Promise<ExecResult> {
   const dropped = refuseHeaderProblems(headers);
   if (dropped) return dropped;
@@ -1289,6 +1519,7 @@ export async function executeAction(
           parameters: params,
         },
         sent,
+        ...on(target),
       ),
     sent,
   );
@@ -1299,6 +1530,7 @@ export async function executeAction(
 export async function executeFunction(
   s: ExecuteFunctionState,
   composed?: Record<string, string>,
+  target?: ConnectionTarget,
 ): Promise<ExecResult> {
   const dropped = refuseHeaderProblems(composed);
   if (dropped) return dropped;
@@ -1347,7 +1579,7 @@ export async function executeFunction(
   }
   // Impersonation headers only (#109).
   const headers = sendable(allowedHeaders('impersonation', composed));
-  const res = await timed(() => dvHost.queryData(path, headers), headers);
+  const res = await timed(() => dvHost.queryData(path, headers, ...on(target)), headers);
   if (isExecResult(res)) return res;
   return ok(200, res.value, res.ms);
 }
@@ -1355,6 +1587,7 @@ export async function executeFunction(
 export async function executeWorkflow(
   s: ExecuteWorkflowState,
   headers?: Record<string, string>,
+  target?: ConnectionTarget,
 ): Promise<ExecResult> {
   const dropped = refuseHeaderProblems(headers);
   if (dropped) return dropped;
@@ -1380,6 +1613,7 @@ export async function executeWorkflow(
           parameters: { EntityId: s.entityId },
         },
         sent,
+        ...on(target),
       ),
     sent,
   );

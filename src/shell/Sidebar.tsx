@@ -1,6 +1,8 @@
-import { useId, useState, type FC, type ReactNode } from 'react';
+import { useId, useMemo, useState, type FC, type ReactNode } from 'react';
 import { Button } from '@fluentui/react-components';
-import { History16Regular } from '@fluentui/react-icons';
+import { BranchCompare16Regular, History16Regular } from '@fluentui/react-icons';
+import { getRunBody, useRunBodiesVersion } from '../state/runBodies';
+import { CompareRunsDialog, comparableRuns } from './compare/CompareRunsDialog';
 import { useStudioStyles } from '../primitives/styles';
 import { ModeCard } from '../primitives/ModeCard';
 import { SectionHeader } from '../primitives/SectionHeader';
@@ -84,6 +86,14 @@ export function Sidebar({
   // Every run kept for this mode and environment (#226); the sidebar lists the latest.
   const history = useModeHistory(type.id, recents);
   const [historyOpen, setHistoryOpen] = useState(false);
+  // Runs whose response this session kept (#231): too large ones don't count.
+  const bodiesVersion = useRunBodiesVersion();
+  const comparable = useMemo(
+    () => comparableRuns(history).filter((r) => !getRunBody(r.modeId, r.id)?.tooLarge).length,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [history, bodiesVersion],
+  );
+  const [compareOpen, setCompareOpen] = useState(false);
   return (
     <aside className={s.sidebar}>
       <ModeCard type={type} urlPreview={urlPreview} />
@@ -161,17 +171,29 @@ export function Sidebar({
                   </span>
                 </div>
               ))}
-              <Button
-                appearance="subtle"
-                size="small"
-                icon={<History16Regular />}
-                onClick={() => setHistoryOpen(true)}
-                style={{ marginTop: 2 }}
-              >
-                {history.length > recents.length
-                  ? `Show all ${history.length} runs`
-                  : 'Search runs'}
-              </Button>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 2, marginTop: 2 }}>
+                <Button
+                  appearance="subtle"
+                  size="small"
+                  icon={<History16Regular />}
+                  onClick={() => setHistoryOpen(true)}
+                >
+                  {history.length > recents.length
+                    ? `Show all ${history.length} runs`
+                    : 'Search runs'}
+                </Button>
+                {/* Two runs with kept responses can be compared (#231). */}
+                {comparable >= 2 && (
+                  <Button
+                    appearance="subtle"
+                    size="small"
+                    icon={<BranchCompare16Regular />}
+                    onClick={() => setCompareOpen(true)}
+                  >
+                    Compare runs
+                  </Button>
+                )}
+              </div>
             </div>
           </>
         )}
@@ -182,6 +204,12 @@ export function Sidebar({
         modeName={type.name}
         runs={history}
         onRestore={onRecentClick ? restore : undefined}
+      />
+      <CompareRunsDialog
+        open={compareOpen}
+        onOpenChange={setCompareOpen}
+        modeName={type.name}
+        runs={history}
       />
     </aside>
   );

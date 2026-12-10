@@ -277,13 +277,13 @@ export function BulkWriteMode({ themeMode }: { themeMode: ThemeMode }) {
     setLastSavedHash(hashState(saved.state));
   };
   const onLoadSaved = (entry: SavedRequest) => {
-    if (entry.modeId !== MODE_ID) return;
+    if (entry.modeId !== MODE_ID) return false;
     const snap = entry.state as SerializedBulkWriteState;
     if (entities.length > 0 && !entities.some((e) => e.logicalName === snap.table)) {
       setLoadError(
         `Can't load "${entry.name}": table '${snap.table}' isn't available in this environment.`,
       );
-      return;
+      return false;
     }
     setLoadError(null);
     setState(deserializeBulkWrite(snap, defaults()));

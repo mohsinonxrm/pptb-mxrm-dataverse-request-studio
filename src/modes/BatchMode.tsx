@@ -86,6 +86,7 @@ import { AddFromSavedDialog } from './batch/AddFromSavedDialog';
 import { addRun, useRecentRuns } from '../state/runHistory';
 import { useImportedRequest } from '../state/modeHandoff';
 import { importBatch } from '../engine/curlImport/applyImport';
+import { useResolvedState } from '../host/requestVariables';
 
 const CODE_FORMATS: BatchCodeFormat[] = ['http', 'fetch', 'python', 'pptb'];
 type EmCodeFormat = 'csharp' | BatchCodeFormat;
@@ -96,6 +97,9 @@ const EM_CODE_LABELS: Record<EmCodeFormat, string> = {
   http: 'Web API equivalent ($batch)',
   python: 'Web API equivalent (Python)',
 };
+
+/** A batch item's `body` is JSON text: its variables resolve with JSON escaping (#227). */
+const BATCH_JSON_FIELDS = ['body'] as const;
 
 /** Job / composite modes "Add last request" doesn't offer (#198). */
 const NOT_BATCHABLE_MODES = new Set(['bulk-delete', 'bulk-write', 'batch', 'execute-multiple']);
@@ -121,6 +125,11 @@ export function BatchMode({
     em ? initialExecuteMultipleState : initialBatchState,
   );
   const [state, setState] = useState<BatchState>(draft.state);
+  // Variables (#227): `sent` has every {{name}} resolved, for validation and
+  // Execute; `shown` keeps secrets as written, for the URL bar, Code tab and
+  // run history. Drafts and saved requests keep `state`, placeholders and all.
+  const vars = useResolvedState(state, BATCH_JSON_FIELDS);
+  const { sent, shown } = vars;
   const returnResponses = state.returnResponses ?? true;
   // Every table, not just the pickers' scope: a saved request's table only
   // has to exist (#44).
@@ -137,13 +146,24 @@ export function BatchMode({
   const [lastSavedHash, setLastSavedHash] = useState<string | null>(draft.lastSavedHash);
 
   const orgUrl = ENV.host ? `https://${ENV.host}` : '';
-  const compiled = useMemo(() => compileBatch(state.groups, orgUrl), [state.groups, orgUrl]);
+  // What's shown (sidebar wire previews, Code tab, results paths) compiles
+  // from `shown`; what's checked and sent compiles from `sent` (#227). With
+  // no secret in use they're the same compile.
+  const compiled = useMemo(() => compileBatch(shown.groups, orgUrl), [shown.groups, orgUrl]);
   const plan = useMemo(() => planDispatch(compiled.items), [compiled]);
+  const sentCompiled = useMemo(
+    () => (sent.groups === shown.groups ? compiled : compileBatch(sent.groups, orgUrl)),
+    [sent.groups, shown.groups, compiled, orgUrl],
+  );
+  const sentPlan = useMemo(
+    () => (sentCompiled === compiled ? plan : planDispatch(sentCompiled.items)),
+    [sentCompiled, compiled, plan],
+  );
   const unavailable = batchUnavailableReason();
   // A batch with writes always asks before it's sent (#241); a read-only one doesn't.
   const batchWriteConfirm = useMemo((): WriteConfirmSpec | null => {
-    const total = compiled.items.length;
-    const writes = compiled.items.filter((c) => c.wire && c.wire.method !== 'GET').length;
+    const total = sentCompiled.items.length;
+    const writes = sentCompiled.items.filter((c) => c.wire && c.wire.method !== 'GET').length;
     if (writes === 0) return null;
     return {
       operation: type.name,
@@ -156,7 +176,7 @@ export function BatchMode({
       highImpact: true,
       confirmWord: type.id === 'execute-multiple' ? 'ExecuteMultiple' : 'batch',
     };
-  }, [compiled, type.id, type.name]);
+  }, [sentCompiled, type.id, type.name]);
 
   // ── State helpers ──
   const touch = (s: BatchState, id: string): BatchState => {
@@ -262,19 +282,19 @@ export function BatchMode({
 
   // ── Validation → advisories ──
   const advisories = useMemo<Advisory[]>(() => {
-    const out: Advisory[] = compiled.issues.map((i, n) => {
+    const out: Advisory[] = sentCompiled.issues.map((i, n) => {
       const focus = i.target
         ? i.target.startsWith('g')
           ? `group:${i.target}`
           : `item:${i.target}`
         : 'overview';
-      const label = compiled.items.find((c) => c.item.id === i.target);
+      const label = sentCompiled.items.find((c) => c.item.id === i.target);
       const title = label ? `$${label.contentId}: ${i.message}` : i.message;
       return i.severity === 'error'
         ? adv.err(`batch-${n}`, 'validation', title, undefined, focus)
         : adv.warn(`batch-${n}`, 'validation', title, undefined, focus);
     });
-    const deletes = compiled.items.filter((c) => c.wire?.method === 'DELETE').length;
+    const deletes = sentCompiled.items.filter((c) => c.wire?.method === 'DELETE').length;
     if (deletes > 0) {
       out.push(
         adv.warn(
@@ -292,18 +312,18 @@ export function BatchMode({
       out.unshift(adv.err('batch-unavailable', 'validation', unavailable, undefined, 'overview'));
     }
     return out;
-  }, [compiled, unavailable]);
+  }, [sentCompiled, unavailable]);
   // Without a host that can send a batch, the tooltip says so first, as before.
   const disabledReason = unavailable ?? disabledReasonFromAdvisories(advisories);
   const needsConsent =
-    compiled.items.some((c) => c.wire && Object.keys(c.wire.headers).length > 0) ||
-    (state.continueOnError && plan.some((s) => !s.transaction));
+    sentCompiled.items.some((c) => c.wire && Object.keys(c.wire.headers).length > 0) ||
+    (sent.continueOnError && sentPlan.some((s) => !s.transaction));
 
   // ── Execute ──
   const onExecute = async () => {
     setLoading(true);
     try {
-      const res = await executeBatchPlan(plan, { continueOnError: state.continueOnError });
+      const res = await executeBatchPlan(sentPlan, { continueOnError: sent.continueOnError });
       setRun(res);
       // The batch's own status plus a per-part summary — never one part's
       // error status (#204).
@@ -403,7 +423,7 @@ export function BatchMode({
     setLastSavedHash(hashState(saved.state));
   };
   const onLoadSaved = (entry: SavedRequest) => {
-    if (entry.modeId !== modeId) return;
+    if (entry.modeId !== modeId) return false;
     const snap = entry.state as SerializedBatchState;
     setState(deserializeBatch(snap));
     setLastSavedId(entry.id);
@@ -440,7 +460,8 @@ export function BatchMode({
   );
 
   // ── Sidebar ──
-  const issuesFor = (id: string) => compiled.issues.filter((i) => i.target === id);
+  // The same issues as the Execute blockers, so a badge matches its advisory.
+  const issuesFor = (id: string) => sentCompiled.issues.filter((i) => i.target === id);
   const resultFor = (id: string) => run?.items.find((r) => r.itemId === id);
   const sections: SidebarSection[] = [
     {
@@ -630,6 +651,7 @@ export function BatchMode({
             setActivePath(id);
             setTab('builder');
           }}
+          variables={vars}
         />
       }
     >

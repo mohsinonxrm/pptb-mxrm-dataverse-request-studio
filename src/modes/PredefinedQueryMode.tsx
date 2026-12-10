@@ -89,6 +89,7 @@ import { useLatestCallback } from '../primitives/useLatestCallback';
 import { invalidUrlPartReason } from '../primitives/urlParts';
 import { disabledReasonFromAdvisories, firstBlocker } from '../primitives/advisories';
 import { addRun, useRecentRuns } from '../state/runHistory';
+import { useResolvedState } from '../host/requestVariables';
 
 // Empty initial state — the studio is a request *builder*. Pre-seeding a
 // table or a query confused users in PPTB ("why is this random view
@@ -243,6 +244,11 @@ export function PredefinedQueryMode({ themeMode }: { themeMode: ThemeMode }) {
   const s = useStudioStyles();
   const draft = useModeDraft('predefined-query', deserializePredefinedQuery, initialState);
   const [state, setState] = useState(draft.state);
+  // Variables (#227): `sent` has every {{name}} resolved, for validation and
+  // Execute; `shown` keeps secrets as written, for the URL bar, Code tab and
+  // run history. Drafts and saved requests keep `state`, placeholders and all.
+  const vars = useResolvedState(state);
+  const { sent, shown } = vars;
   // Live-metadata subscription so the entity-set name resolves once the
   // table cache lands.
   // The live table is a memo dependency below: build*() reads metadata via
@@ -281,7 +287,7 @@ export function PredefinedQueryMode({ themeMode }: { themeMode: ThemeMode }) {
   // the URL, so its metadata landing must rebuild it too.
   const { table: liveSource } = useLiveTable(state.related?.sourceTable || null);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable / liveSource rebuild the URL once the table and related source metadata land (#5, #78)
-  const built = useMemo(() => buildPredefinedQuery(state), [state, liveTable, liveSource]);
+  const built = useMemo(() => buildPredefinedQuery(shown), [shown, liveTable, liveSource]);
   const tbl = findTable(state.table);
   const selectedQuery = queries.find((q) => q.id === state.queryId) ?? null;
 
@@ -463,12 +469,13 @@ export function PredefinedQueryMode({ themeMode }: { themeMode: ThemeMode }) {
   const onExecute = async () => {
     setLoading(true);
     setRunUrl(built.relativeUrl);
-    const res = await runtime.predefined(state, headerItemsToObject(state.headers, null));
+    const res = await runtime.predefined(sent, headerItemsToObject(sent.headers, null));
     setResult(res);
     setLoading(false);
     setTab('results');
     setRecents(
       addRun({
+        body: res.body,
         snapshot: currentSerialized,
         modeId: 'predefined-query',
         url: built.relativeUrl,
@@ -481,26 +488,33 @@ export function PredefinedQueryMode({ themeMode }: { themeMode: ThemeMode }) {
     setState((ss) => ({ ...ss, dirty: new Set() }));
   };
 
-  // Ids and names that go into the URL as-is (#221).
-  const urlPartProblem = invalidUrlPartReason(
-    [
-      ['Query id', state.queryId],
-      ['Source row id', state.related?.recordId],
-    ],
-    [['Relationship', state.related?.navProperty]],
-  );
+  // Ids and names that go into the URL as-is (#221), checked as sent. The
+  // message quotes the value as shown, so a secret stays {{name}} there.
+  const urlPartReason = (r: PredefinedQueryState) =>
+    invalidUrlPartReason(
+      [
+        ['Query id', r.queryId],
+        ['Source row id', r.related?.recordId],
+      ],
+      [['Relationship', r.related?.navProperty]],
+    );
+  const sentUrlPartProblem = urlPartReason(sent);
+  const urlPartProblem =
+    sentUrlPartProblem && shown !== sent
+      ? (urlPartReason(shown) ?? sentUrlPartProblem)
+      : sentUrlPartProblem;
   // Execute blockers, as advisories with a way to the fix (#294). The table,
   // query and related row are all picked in the Target pane.
   const advisories = firstBlocker([
-    { when: !state.table, id: 'pq-table', title: 'Pick a table first.', focusNode: 'target' },
+    { when: !sent.table, id: 'pq-table', title: 'Pick a table first.', focusNode: 'target' },
     {
-      when: !state.queryId,
+      when: !sent.queryId,
       id: 'pq-query',
       title: 'Pick a saved query or user view.',
       focusNode: 'target',
     },
     {
-      when: state.related && !(state.related.navProperty && state.related.recordId),
+      when: sent.related && !(sent.related.navProperty && sent.related.recordId),
       id: 'pq-related',
       title: 'Pick the relationship and the row whose related records to query.',
       focusNode: 'target',
@@ -521,7 +535,7 @@ export function PredefinedQueryMode({ themeMode }: { themeMode: ThemeMode }) {
   };
 
   const onLoadSaved = (entry: SavedRequest) => {
-    if (entry.modeId !== 'predefined-query') return;
+    if (entry.modeId !== 'predefined-query') return false;
     const snap = entry.state as SerializedPredefinedQueryState;
     if (entities.length > 0 && !entities.some((e) => e.logicalName === snap.table)) {
       notify(
@@ -529,7 +543,7 @@ export function PredefinedQueryMode({ themeMode }: { themeMode: ThemeMode }) {
           `isn't available in this environment. The solution may have been ` +
           `removed or you may be connected to a different org.`,
       );
-      return;
+      return false;
     }
     setState(deserializePredefinedQuery(snap));
     setLastSavedId(entry.id);
@@ -1045,7 +1059,7 @@ export function PredefinedQueryMode({ themeMode }: { themeMode: ThemeMode }) {
       break;
   }
 
-  const headersMap = headerItemsToObject(state.headers, preferToHeaderString(state.prefer));
+  const headersMap = headerItemsToObject(shown.headers, preferToHeaderString(shown.prefer));
   const codeInputs = { method: 'GET', built, headers: headersMap };
 
   return (
@@ -1072,8 +1086,11 @@ export function PredefinedQueryMode({ themeMode }: { themeMode: ThemeMode }) {
           disabledReason={disabledReason}
           loading={loading}
           onExecute={onExecute}
+          // Run on both connections (#231): the same request, to a chosen connection.
+          runOnBoth={(t) => runtime.predefined(sent, headerItemsToObject(sent.headers, null), t)}
           advisories={advisories}
           onAdvisoryFocus={(id) => setActiveNode(id as ClauseId)}
+          variables={vars}
         />
       }
     >

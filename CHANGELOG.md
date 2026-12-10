@@ -7,6 +7,379 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-09
+
+Requests you can reuse and check. `{{variables}}` per environment and per
+request ([#227]), request tests and a collection runner ([#267]), and imports
+of Postman, Insomnia and Bruno collections ([#230]). You can compare two runs,
+run a request on a second connection, or see a row before and after a write
+([#231]). Update one column, clear a column and Upsert by alternate key now
+run, with their response headers ([#225]). The Code tab adds C# SDK and
+PowerShell code ([#232]), and Retrieve Multiple adds change tracking
+([#233]).
+
+It was iterated through `1.8.0-beta.1` and `1.8.0-beta.2` (detailed below).
+Each tag was checked in Power Platform ToolBox 1.2.8 against a live
+environment first. It includes 1.7.1's security fix.
+
+It needs **Power Platform ToolBox 1.2.8 or later**. When ToolBox launches DRS
+it offers a second connection slot. The second connection is optional: pick
+only the primary to work as before.
+
+### ✨ Added
+
+- **Request variables** ([#227]): `{{name}}` in ids, values, headers and
+  bodies. Values are kept per environment or saved with the request, and can
+  be secret. **Save as variable** takes a returned id or ETag, and collection
+  exports keep the placeholders.
+- **Request tests and a collection runner** ([#267]): declarative checks on the
+  status, time, body and headers after every Execute, and **Set a variable**
+  from a response. **Run…** in the Saved library runs the checked requests in
+  order, with a report you can copy as Markdown.
+- **Import Postman, Insomnia and Bruno collections** ([#230]) into the Saved
+  library. Imports also open `$ref`, function calls and single-column
+  updates.
+- **Compare runs, Run on both connections, and Before and after** ([#231]).
+- **Update one column, clear a column, and Upsert by alternate key run**
+  ([#225]) through ToolBox's `$batch`, with Dataverse's real status. Their
+  **Headers** tab shows the response headers, and **Use as If-Match** takes the
+  returned ETag.
+- **C# SDK and PowerShell (Xrm) code** in the Code tab ([#232]).
+- **Change tracking in Retrieve Multiple** ([#233]), with **Get changes** from
+  the delta link.
+
+### 🐛 Fixed since 1.7.1
+
+The fixes listed under `1.8.0-beta.1` below ([#225], [#227], [#230], [#429],
+[#431], [#456], [#459]).
+
+### 🔒 Security
+
+- **DOMPurify 3.5.1 in the Monaco editor** ([#469]), as in 1.7.1 and
+  `1.8.0-beta.2`.
+
+### 🔧 Internal
+
+- **tar 8.1.6 in the release tooling** (Dependabot alerts 38–51). `tar` before
+  8 has a set of high advisories: PAX header injection, symlink escapes from
+  the extraction directory, and memory exhaustion (GHSA-mpg7-vg3p-wc3m,
+  GHSA-3wwj-8j6r-q339 and others). It comes in only through
+  `@pptb/types` → `@pptb/validate`, and no release of either has moved past
+  `tar` 7. So an override pins it to 8.1.6. `pptb-validate`'s CLI never
+  extracts an archive (`tar.x` is only in a helper it doesn't export), and it
+  loads and runs as before. The published package doesn't change.
+
+### ⚠️ Known issues
+
+- **Impersonation on `$batch` requests:** ToolBox's own impersonation setting
+  doesn't reach the requests DRS sends through `$batch` (the three [#225]
+  shapes and the collection runner). The `MSCRMCallerID` / `CallerObjectId`
+  headers do.
+- **Throttling:** ToolBox doesn't pass Dataverse's `Retry-After` through, so a
+  429 can't say how long to wait ([#361]).
+- **`$batch` continue-on-error:** ToolBox's `$batch` response parser fails when
+  a failed request is followed by more requests. DRS explains it and suggests
+  putting requests that might fail last ([#198]).
+- **Execute modes on very large environments:** a `$metadata` document over
+  16 MB can't load on ToolBox versions without
+  [PowerPlatformToolBox/desktop-app#737](https://github.com/PowerPlatformToolBox/desktop-app/pull/737).
+  DRS explains the limit ([#79]).
+- **Binary modes** (file / image / attachment) compose the request and its
+  code, but Execute returns 501 because ToolBox doesn't expose those
+  operations.
+
+[#79]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/79
+[#198]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/198
+[#225]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/225
+[#227]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/227
+[#230]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/230
+[#231]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/231
+[#232]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/232
+[#233]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/233
+[#267]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/267
+[#361]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/361
+[#429]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/429
+[#431]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/431
+[#456]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/456
+[#459]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/459
+[#469]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/469
+
+## [1.8.0-beta.2] - 2026-12-09
+
+A security fix to 1.8.0-beta.1, the same one 1.7.1 makes. Nothing else
+changes.
+
+Still a **prerelease** on the npm `beta` tag, with the gold Insider icon.
+It needs **Power Platform ToolBox 1.2.8 or later**.
+
+### 🔒 Security
+
+- **DOMPurify 3.5.1 in the Monaco editor** ([#469]). A new advisory, rated
+  high, affects the DOMPurify that Monaco bundles, before 3.5.0: a
+  `SAFE_FOR_TEMPLATES` bypass, where template expressions reassemble when
+  sanitized output is parsed again (GHSA-hrxw-jjj6-2g2j, GHSA-qm7q-q8h9-jg8q).
+  DRS's override now resolves it to 3.5.1, and `npm audit --omit=dev` reports
+  0 again. It shipped first in 1.7.1.
+
+[#469]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/469
+
+## [1.8.0-beta.1] - 2026-12-01
+
+The first 1.8.0 beta: requests you can reuse and check. It adds `{{variables}}`
+per environment and per request ([#227]), request tests and a collection runner
+([#267]), and importing Postman, Insomnia and Bruno collections ([#230]). You can
+compare two runs, run a request on a second connection, or see a row before and
+after a write ([#231]). Update one column, clear a column and Upsert by
+alternate key now run, with their response headers ([#225]). The Code tab adds
+C# SDK and PowerShell code ([#232]), and Retrieve Multiple adds change tracking
+([#233]).
+
+Still a **prerelease** on the npm `beta` tag, with the gold Insider icon.
+It needs **Power Platform ToolBox 1.2.8 or later**. When ToolBox launches DRS it
+now offers a second connection slot. The second connection is optional: pick
+only the primary to work as before.
+
+### ✨ Added
+
+- **Compare runs** ([#231]). Once a mode has two runs from this session,
+  Recent runs has **Compare runs**: pick two and see how the responses differ.
+  A row list is matched on the primary key (or another column you pick) and
+  lists the rows added, removed and changed, with each changed cell; one row
+  or a function's result lists the columns that differ; the **JSON** tab is a
+  side-by-side diff of the bodies, keys sorted. Annotations such as the etag
+  and formatted values are left out unless you ask. Responses are kept in
+  memory for this session only, never in run history, and clearing history
+  clears them.
+
+- **Run on both connections** ([#231]). DRS can now take a second connection
+  when ToolBox launches it (optional: pick only the primary to work as
+  before). With one, **Run on both** beside Execute sends the request to each
+  connection and compares the two responses, as Compare runs does. It's in
+  Retrieve Multiple, Retrieve Single, Predefined Query and Execute Function,
+  and in Create, Execute Action and Execute Workflow, where it always asks
+  first and names both environments. The request is built from the primary's
+  metadata; the responses aren't added to Recent runs.
+
+- **Before and after** ([#231]). Update and Upsert have a **Before and
+  after** option (off by default, saved with the request). With it on,
+  Execute reads the whole row, sends the request, then reads the row again,
+  and Results lists every column that changed, including ones a plug-in,
+  workflow or rollup changed. An upsert that creates the row lists the
+  columns it set. The reads run as you, without the request's headers, and a
+  failed read never stops the request.
+
+- **Request tests** ([#267]). Results has a **Tests** button on every
+  response: add checks on the status (a code or `2xx`), the time, a value
+  at a body path (`value[0].name`, `value.length`) or a response header, and
+  each runs after every Execute, with what it got and why it failed. **Set a
+  variable** writes an environment variable from the response, so the next
+  request can use a created row's id as `{{name}}`. Tests are saved with
+  the request and carried by the library's export and import. No scripts
+  run: tests are declarative.
+
+- **Collection runner** ([#267]). **Run…** in the Saved library runs the
+  requests you check, in the order shown (oldest first, as they were made;
+  an imported collection in its file's order), with their tests: each goes as a one-part `$batch`, so its response
+  headers can be tested too, and a value a request sets with **Set a
+  variable** is used by the requests after it. A run that changes data asks
+  once first, naming the environment. **Stop at the first failure** is an
+  option; the report lists each request's status, time and tests, stays for
+  the session, and **Copy report** copies it as Markdown.
+
+- **Request variables** ([#227]). Write `{{name}}` in a record id (By GUID),
+  a text field, a filter value, an alternate-key value, a header, a Batch item
+  or the JSON body, and set its value in **Variables** (More actions →
+  **Variables…**, or the `{x}` button in the URL bar). Each environment has its
+  own values, so the same request runs against another org with that org's
+  ids. The URL bar, the Code tab and Send use the values; drafts, saved
+  requests and run history keep the `{{name}}`. A variable the environment
+  doesn't define blocks Send and says which. In the JSON body a value inside
+  a string is escaped, and one outside a string goes in as written, so
+  `{{amount}}` can be a number. Mark a variable **Secret** and its value is
+  masked, stays out of saved requests and run history, and shows as
+  `{{name}}` in the URL bar and Code tab while Send uses it.
+- **Collection exports keep variables** ([#227]). A saved request exported to
+  Postman, Insomnia or Bruno keeps its `{{name}}` placeholders (Insomnia's
+  `{{ _.name }}`) in the URL, headers and body, instead of percent-encoding
+  them, and the collection defines each variable with this environment's
+  value. A secret is defined with an empty value, to fill in the client. A
+  placeholder outside a JSON string stays unquoted, so a number stays a
+  number.
+- **Variables saved with a request** ([#227]). The Variables dialog has a
+  **This request** section next to the environment's: those values are saved
+  with the request, restored when you load it, and used before the
+  environment's. Changing one marks the request as unsaved. They go into the
+  saved-requests export, and a collection export defines a variable with the
+  request's own value when it has one. They're never secret.
+- **Save a returned value as a variable** ([#227]). A write's result card has
+  **Save as variable** next to Copy ID, and the Headers tab has it for the
+  response's ETag (the `etag` header, or the row's `@odata.etag`). It asks for
+  a name, suggested from the table (`accountId`, `accountEtag`), and sets that
+  variable for the environment: a new one, or a new value for an existing one
+  (a secret stays secret). The next request can use it as `{{accountId}}`.
+- **Imports open relationships, functions and single-column updates**
+  ([#230]). A pasted cURL command or a collection's request can now be:
+  - a `$ref`: `POST` / `PUT` opens Associate, and `DELETE` opens
+    Disassociate (by key, by `$id`, or a lookup);
+  - a function call, unbound or bound: it opens Execute Function, with its
+    parameters read inline or from `@p` aliases;
+  - `PUT <set>(<id>)/<column>` with `{"value": …}`: it opens Update on that
+    column.
+
+  Each is checked like the rest: GUID ids, a navigation property the table
+  has, a row of the right table, a parameter the function has, a value the
+  column takes.
+- **Import a Postman, Insomnia or Bruno collection** ([#230]). The Saved
+  library's **Import** takes a Postman collection (v2.0 / v2.1), an Insomnia
+  v4 export or a Bruno collection JSON, as well as a DRS export. A dialog
+  lists each request with the mode it opens, or why it can't be imported,
+  and saves the ones you pick; nothing is run. Each request is read the way
+  a pasted cURL command is: a Dataverse Web API URL, a table in this
+  environment, record ids that are GUIDs, a JSON body, and no credential
+  headers. A leading `{{baseUrl}}`-style variable is read as the environment's
+  address, so the requests run against the connection you're on. Other
+  `{{name}}` placeholders are kept, and a value the file gives for one is
+  saved as the request's own variable; the dialog names those it doesn't
+  give. A collection DRS exported imports back to the same requests. Folders
+  become a `Folder / Request` name, and a name already in the library gets a
+  `(2)` suffix. A request that runs as another user, bypasses business logic
+  or needed its address guessed is pointed out and isn't picked until you
+  pick it. A variable value with a line break isn't imported, and neither is
+  a secret, or a value whose name looks like a credential.
+- **C# SDK and PowerShell (Xrm) code** ([#232]). Two new Code tab formats
+  write the request as Dataverse SDK calls instead of an HTTP call.
+  **C# SDK** uses `ServiceClient`: a `QueryExpression` for a query (with
+  `$filter` as conditions and Dataverse query functions as their
+  `ConditionOperator`), an `Entity` with `Create`, `Update`, `Upsert` or
+  `Delete` for a write, `Associate` / `Disassociate`, and an
+  `OrganizationRequest` for actions and functions. **PowerShell (Xrm)** does
+  the same with the Microsoft.Xrm.Data.PowerShell module: FetchXML through
+  `Get-CrmRecordsByFetch`, `New-CrmRecord`, `Set-CrmRecord`,
+  `Invoke-CrmAction` and so on. With the table's metadata loaded, a lookup
+  becomes an `EntityReference`, a choice an `OptionSetValue` and money a
+  `Money`; the bypass and duplicate-detection headers become optional
+  parameters, and an ETag a `RowVersion`. A request with no faithful SDK form
+  (an `$expand`, a lambda, deep insert, a file's bytes, …) says why in the
+  snippet, and the C# one sends the Web API request through `ExecuteWebRequest`.
+- **Change tracking in Retrieve Multiple** ([#233]). The Prefer pane has a
+  **Track changes** switch for tables with change tracking enabled (for any
+  other table it's off and says why). Execute then sends
+  `Prefer: odata.track-changes` with the annotations and the page size, and
+  the results offer **Get changes**, which runs the response's
+  `@odata.deltaLink` and shows the rows created, updated or deleted since. Each
+  run's delta link replaces the last one, and **Copy delta link** copies it.
+  Deleted rows show a **Deleted** badge with their id. Dataverse rejects
+  `$filter`, `$orderby`, `$expand` and `$top` with change tracking, so each
+  one blocks Execute with an advisory instead of being dropped. Every Code tab
+  format sends the header; Xrm.WebApi can't, so that tab shows fetch, and
+  Power Automate uses "Invoke an HTTP request".
+- **Update one column, clear a column, and Upsert by alternate key now run**
+  ([#225]). Execute used to refuse these three requests because ToolBox's
+  typed calls can't send them; now each goes through ToolBox's `$batch` as a
+  one-request batch, exactly as the Code tab shows it:
+  `PUT <set>(<id>)/<column>` with `{ "value": … }`,
+  `DELETE <set>(<id>)/<column>`, and `PATCH <set>(<key>='value',…)` with the
+  Prefer and precondition you set. The result carries Dataverse's real status,
+  so an alternate-key Upsert with `return=representation` says whether it
+  created (201) or updated (200) the row and shows it, and a stale ETag is a
+  412. ToolBox's own impersonation setting doesn't reach a `$batch` request;
+  the `MSCRMCallerID` / `CallerObjectId` headers do (DRS sends them on the
+  `$batch` itself, since Dataverse ignores them inside it), and the modes say
+  so where you pick these shapes. Dataverse refuses `If-Match` on a single
+  column's URL, so the Precondition pane says it doesn't apply to a
+  single-column PUT or clear, and nothing is sent. ToolBox refuses a URL with
+  some `%` characters in it, so an alternate-key value with `%` is stopped
+  before sending, with a message saying to use the GUID.
+- **Response headers for these three requests** ([#225]). Their results'
+  **Headers** tab shows Dataverse's headers for the request (`etag`,
+  `preference-applied`, …) and says they come from the `$batch` response,
+  with the batch's own rate-limit headers in their own group. Other requests still say ToolBox doesn't expose headers. After an
+  Upsert, **Use as If-Match** puts the returned ETag into the Precondition
+  pane, so the next Send fails with 412 if the row has changed since.
+
+### 🐛 Fixed
+
+- **Opening a recent run in Execute Action or Execute Function** ([#459]).
+  It loads the run asynchronously (it looks up the action first), and the
+  saved request Save was targeting was put back before the load finished,
+  so the load then pointed Save at the run instead. Save keeps targeting
+  the saved request now.
+
+- **Loading a saved request the mode refuses** ([#456]). A saved request
+  whose table or action this environment doesn't have is refused, and the
+  current request stays, but its own variables and tests had already been
+  replaced by the refused entry's. They now come along only when the mode
+  takes the entry.
+
+- **An Associate runs before its target table is loaded** ([#230]). A
+  loaded or imported Associate failed with "Pick at least one target" until
+  a target was picked by hand, because the requests name the target table's
+  entity set. The mode and Send now load that table first.
+- **A variable can't add a request to a `$batch`** ([#227]). A request URL
+  whose variable's value had a line break went into the batch as is, so the
+  value could start another request. Batch now refuses a URL with a line
+  break or control character.
+- **A saved request with a `{{name}}` record id can be imported** ([#227]).
+  The saved-requests import refused it as "isn't a GUID"; the value is
+  checked when the request runs, as for one you saved here.
+- **A stale ETag on an Upsert says so** ([#225]). A 412 for an ETag that no
+  longer matched read "the record's existence state didn't match your
+  selection", which is about create-only and update-only. It now says the ETag
+  is stale.
+- **A write DRS stops before sending says why** ([#225]). The result read
+  "Failed · 400 Bad Request, see the JSON tab", as if Dataverse had answered.
+  It now reads **Not sent** with the reason.
+- **Manage Image asks for the table once** ([#429]). With no table picked, the
+  preview's **Choose a table** only switched to Target, where an identical
+  Step 1 card asked again. It now opens Target with the table list open, and
+  Target shows no second card for the step.
+- **Impersonating a user that doesn't exist says so** ([#431]). With
+  `MSCRMCallerID` or `CallerObjectId` on, Dataverse answers 404 when that user
+  isn't found, and the error card said "Record (or entity) not found", which
+  points at the record. When the 404 names the impersonated user, the card
+  now reads **Impersonated user not found**, names the header, and says to
+  check the id in HTTP headers. A missing record still gets the usual 404.
+
+### 🔧 Internal
+
+- **Development dependencies with security advisories updated.**
+  typescript-eslint 8.74.0, which brings minimatch 11 (GHSA-g3hv-75wg-m249,
+  Dependabot alert 37), cross-spawn 7.1.2 (GHSA-ghv9-86vm-4v8m) and tar 7.5.21
+  (outside GHSA-25mm-r35j-6hgm's range). They're lint and release tooling: the
+  published package doesn't change.
+
+- **Old betas and support releases keep their own ToolBox README** ([#446]).
+  `configurations.readmeUrl` now reads the branch the version is released
+  from: `release/X.Y` for a beta, `support/X.Y` for a support release
+  (`npm run badges -- --support`, automatic on that branch), `main`
+  otherwise. Release and support branches are kept, frozen, after their line
+  moves on (RELEASING.md), so those links keep working. The release check
+  knows the branch a PR targets: on `main` or `support/X.Y` only that
+  branch's `readmeUrl` passes.
+
+- **Groundwork for sending requests ToolBox's typed calls can't** ([#225]).
+  The host bridge can now send one request as a one-part `$batch` and return
+  Dataverse's real status, the operation's response headers and its body.
+  The request path is made relative to `/api/data/v9.2/` (a second literal
+  `?` is encoded, since ToolBox would drop what follows it), the part carries
+  only the headers Dataverse doesn't assume (no credentials, no default
+  `Accept` / `OData-*`, no JSON `Content-Type`), and a response too large for
+  the `$batch` path (16 MB) or one ToolBox can't read gets its own message.
+  No mode uses it yet, so nothing changes in the app.
+
+[#225]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/225
+[#232]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/232
+[#227]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/227
+[#230]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/230
+[#231]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/231
+[#267]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/267
+[#456]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/456
+[#459]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/459
+[#446]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/446
+[#233]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/233
+[#429]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/429
+[#431]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/431
+
 ## [1.7.1] - 2026-12-09
 
 A security fix to 1.7.0. Nothing else changes.

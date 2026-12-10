@@ -47,7 +47,7 @@ import { NavPropertyPicker } from '../editors/NavPropertyPicker';
 import { AssociateTargetsEditor, targetsTitle } from '../editors/AssociateTargetsEditor';
 import { AllOrNothingOption } from '../editors/AllOrNothingOption';
 import { TargetEditor } from '../editors/TargetEditor';
-import { HeadersEditor, defaultWriteHeaders, headerItemsToObject } from '../editors/HeadersEditor';
+import { HeadersEditor, headerItemsToObject } from '../editors/HeadersEditor';
 import { CodeView } from '../views/CodeView';
 import { ResultsView } from '../views/ResultsView';
 import { findTable } from '../metadata/metadata';
@@ -80,19 +80,15 @@ import { useLatestCallback } from '../primitives/useLatestCallback';
 import { invalidUrlPartReason } from '../primitives/urlParts';
 import { disabledReasonFromAdvisories, firstBlocker } from '../primitives/advisories';
 import { addRun, useRecentRuns } from '../state/runHistory';
+import { useResolvedState } from '../host/requestVariables';
+import { initialAssociateState } from '../state/initialModeStates';
+import { useImportedRequest } from '../state/modeHandoff';
+import { importAssociate } from '../engine/curlImport/applyImport';
 
 // Empty initial state. The user picks a table → record → nav property →
 // target(s) before the request can fire. Seeding with a mock account id
 // confused PPTB users on first load ("why is this account selected?").
-const initialState = (): AssociateState => ({
-  table: '',
-  sourceId: null,
-  navProperty: null,
-  targets: [],
-  targetNames: {},
-  headers: defaultWriteHeaders(),
-  dirty: new Set(),
-});
+const initialState = initialAssociateState;
 
 type RootClauseId = 'source' | 'nav' | 'targets' | 'preview' | 'headers';
 
@@ -100,11 +96,23 @@ export function AssociateMode({ themeMode }: { themeMode: ThemeMode }) {
   const type = findRequestType('associate');
   const draft = useModeDraft('associate', deserializeAssociate, initialState);
   const [state, setState] = useState(draft.state);
+  // Variables (#227): `sent` has every {{name}} resolved, for validation and
+  // Execute; `shown` keeps secrets as written, for the URL bar, Code tab and
+  // run history. Drafts and saved requests keep `state`, placeholders and all.
+  const vars = useResolvedState(state);
+  const { sent, shown } = vars;
   // Live-metadata subscription so child editors re-render when columns/relationships land.
   // The live table is a memo dependency below: build*() reads metadata via
   // findTable(), which is empty until the fetch lands — keying on `state`
   // alone left the URL / Code tab blank after picking a table (#78).
   const { table: liveTable } = useLiveTable(state.table || null);
+  // The requests name the target table's entity set, so its metadata has to
+  // be in too. Picking a target loads it; a loaded or imported request
+  // (#230 follow-up) never visits the picker.
+  const targetEntity = state.navProperty
+    ? liveTable?.navigationProperties.find((n) => n.name === state.navProperty)?.targetEntity
+    : undefined;
+  const { table: liveTarget } = useLiveTable(targetEntity ?? null);
   // Every table, not just the pickers' scope: a saved request's table only
   // has to exist (#44).
   const { allEntities: entities } = useScopedEntities();
@@ -125,11 +133,11 @@ export function AssociateMode({ themeMode }: { themeMode: ThemeMode }) {
   const [sourceName, setSourceName] = useState<string>('');
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const built = useMemo(() => buildAssociate(state), [state, liveTable]);
+  const built = useMemo(() => buildAssociate(shown), [shown, liveTable, liveTarget]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const body = useMemo(() => buildAssociateBody(state), [state, liveTable]);
+  const body = useMemo(() => buildAssociateBody(shown), [shown, liveTable, liveTarget]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const requests = useMemo(() => buildAssociateRequests(state), [state, liveTable]);
+  const requests = useMemo(() => buildAssociateRequests(shown), [shown, liveTable, liveTarget]);
 
   const tbl = findTable(state.table);
   const nav = state.navProperty
@@ -159,16 +167,16 @@ export function AssociateMode({ themeMode }: { themeMode: ThemeMode }) {
   // Ids and names that go into the URL as-is (#221).
   const urlPartProblem = invalidUrlPartReason(
     [
-      ['Source record id', state.sourceId],
-      ...state.targets.map((id) => ['Target record id', id] as const),
+      ['Source record id', sent.sourceId],
+      ...sent.targets.map((id) => ['Target record id', id] as const),
     ],
-    [['Navigation property', state.navProperty]],
+    [['Navigation property', sent.navProperty]],
   );
   // Execute blockers, as advisories with a way to the fix (#294).
   const advisories = firstBlocker([
     { when: !tbl, id: 'assoc-table', title: 'Pick a source table first.', focusNode: 'source' },
     {
-      when: !state.sourceId,
+      when: !sent.sourceId,
       id: 'assoc-source',
       title: 'Pick a source record.',
       focusNode: 'source',
@@ -192,7 +200,7 @@ export function AssociateMode({ themeMode }: { themeMode: ThemeMode }) {
       focusNode: 'targets',
     },
     {
-      when: state.headers.some((h) => h.enabled && !h.name),
+      when: sent.headers.some((h) => h.enabled && !h.name),
       id: 'assoc-header-name',
       title: 'Fix empty header name.',
       focusNode: 'headers',
@@ -212,7 +220,7 @@ export function AssociateMode({ themeMode }: { themeMode: ThemeMode }) {
 
   const onExecute = async () => {
     setLoading(true);
-    const res = await runtime.associate(state, headerItemsToObject(state.headers, null));
+    const res = await runtime.associate(sent, headerItemsToObject(sent.headers, null));
     setResult(res);
     setLoading(false);
     setTab('results');
@@ -243,8 +251,19 @@ export function AssociateMode({ themeMode }: { themeMode: ThemeMode }) {
     setLastSavedHash(hashState(saved.state));
   };
 
+  // An imported request (cURL or a collection, #230 follow-up) opens here.
+  // Like a recent run, it isn't a saved entry, so the save baseline stays.
+  useImportedRequest('associate', (request) => {
+    if (request.modeId !== 'associate') return;
+    setState(importAssociate(initialState(), request));
+    setResult(null);
+    setSourceName('');
+    setTab('builder');
+    setActivePath('source');
+  });
+
   const onLoadSaved = (entry: SavedRequest) => {
-    if (entry.modeId !== 'associate') return;
+    if (entry.modeId !== 'associate') return false;
     const snap = entry.state as SerializedAssociateState;
     if (entities.length > 0 && !entities.some((e) => e.logicalName === snap.table)) {
       notify(
@@ -252,7 +271,7 @@ export function AssociateMode({ themeMode }: { themeMode: ThemeMode }) {
           `isn't available in this environment. The solution may have been ` +
           `removed or you may be connected to a different org.`,
       );
-      return;
+      return false;
     }
     setState(deserializeAssociate(snap));
     setLastSavedId(entry.id);
@@ -498,7 +517,7 @@ export function AssociateMode({ themeMode }: { themeMode: ThemeMode }) {
   }
 
   // Single-valued: the PATCH carries If-Match: *, as DRS sends it (#254).
-  const headersMap = relateRequestHeaders(method, headerItemsToObject(state.headers, null));
+  const headersMap = relateRequestHeaders(method, headerItemsToObject(shown.headers, null));
   const codeInputs = {
     method,
     built,
@@ -551,6 +570,7 @@ export function AssociateMode({ themeMode }: { themeMode: ThemeMode }) {
           onExecute={onExecute}
           advisories={advisories}
           onAdvisoryFocus={setActivePath}
+          variables={vars}
         />
       }
     >
@@ -569,7 +589,8 @@ export function AssociateMode({ themeMode }: { themeMode: ThemeMode }) {
             writeContext={{
               operation: 'associate',
               table: state.table,
-              recordId: state.sourceId,
+              // The record that was linked, not its {{name}} (#227).
+              recordId: sent.sourceId,
               recordName: sourceName || null,
               navProperty: state.navProperty ?? undefined,
               targetCount: state.targets.length,

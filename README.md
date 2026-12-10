@@ -9,13 +9,13 @@ file / image / attachment operations.
 Built for [Power Platform ToolBox](https://www.powerplatformtoolbox.com/) with
 React 18, Fluent UI v9, TypeScript, and live Dataverse metadata integration.
 
-![Version](https://raw.githubusercontent.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/refs/tags/v1.7.1/assets/badges/version.svg)
-![Power Platform ToolBox 1.2.8 or later](https://raw.githubusercontent.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/refs/tags/v1.7.1/assets/badges/pptb.svg)
-![@pptb/types 1.2.8](https://raw.githubusercontent.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/refs/tags/v1.7.1/assets/badges/pptb-types.svg)
-![React 18](https://raw.githubusercontent.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/refs/tags/v1.7.1/assets/badges/react.svg)
-![TypeScript 5.9](https://raw.githubusercontent.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/refs/tags/v1.7.1/assets/badges/typescript.svg)
-![Fluent UI v9](https://raw.githubusercontent.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/refs/tags/v1.7.1/assets/badges/fluent-ui.svg)
-![License AGPL-3.0-only](https://raw.githubusercontent.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/refs/tags/v1.7.1/assets/badges/license.svg)
+![Version](https://raw.githubusercontent.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/refs/tags/v1.8.0/assets/badges/version.svg)
+![Power Platform ToolBox 1.2.8 or later](https://raw.githubusercontent.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/refs/tags/v1.8.0/assets/badges/pptb.svg)
+![@pptb/types 1.2.8](https://raw.githubusercontent.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/refs/tags/v1.8.0/assets/badges/pptb-types.svg)
+![React 18](https://raw.githubusercontent.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/refs/tags/v1.8.0/assets/badges/react.svg)
+![TypeScript 5.9](https://raw.githubusercontent.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/refs/tags/v1.8.0/assets/badges/typescript.svg)
+![Fluent UI v9](https://raw.githubusercontent.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/refs/tags/v1.8.0/assets/badges/fluent-ui.svg)
+![License AGPL-3.0-only](https://raw.githubusercontent.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/refs/tags/v1.8.0/assets/badges/license.svg)
 
 ---
 
@@ -23,9 +23,11 @@ React 18, Fluent UI v9, TypeScript, and live Dataverse metadata integration.
 
 DRS ships with **23 request modes** in 7 groups. Every mode is
 metadata-driven and generates the correct OData / Web API shape. The
-single-request modes emit ready-to-copy code in eleven formats: `fetch`,
+single-request modes emit ready-to-copy code in thirteen formats: `fetch`,
 `Xrm.WebApi`, `Xrm.WebApi.executeMultiple`, `XMLHttpRequest`, Power Automate,
-C#, Python (`requests`), PowerShell, cURL, JSON, and an OpenAPI 3 document.
+C# (`HttpClient`), C# SDK (`ServiceClient`), Python (`requests`), PowerShell
+(`Invoke-RestMethod`), PowerShell (Microsoft.Xrm.Data.PowerShell), cURL, JSON,
+and an OpenAPI 3 document.
 `$batch` has its own HTTP / fetch / Python / PPTB outputs, and ExecuteMultiple
 has C# / HTTP / Python / PPTB.
 
@@ -37,6 +39,10 @@ has C# / HTTP / Python / PPTB.
   grid with infinite scroll via `@odata.nextLink`, **Retrieve all** (pauses
   every 50,000 rows with **Continue**), CSV / JSON export, per-column filters,
   row search, density and persisted column widths.
+  **Track changes** (`Prefer: odata.track-changes`, on tables with change
+  tracking enabled) returns an `@odata.deltaLink`: **Get changes** runs it
+  and shows the rows created, updated or deleted since, with deleted rows
+  marked **Deleted**, and **Copy delta link** copies it.
   Address shortcut chips in the `$filter` builder; paste any OData URL to load
   it into the builder.
 - **Retrieve Single** — one record by primary key (GUID), with `$select` /
@@ -55,18 +61,30 @@ has C# / HTTP / Python / PPTB.
   optional `$select` return list, duplicate detection and the `MSCRM.*`
   bypass-header family. **Retrieve this record** from the result card.
 - **Update Record** — `PATCH /<set>(<id>)` multi-field OR
-  `PUT /<set>(<id>)/<col>` single-column (Code tab only), with a before →
-  after diff.
+  `PUT /<set>(<id>)/<col>` single-column, with a before → after diff.
   **Require existing record** (`If-Match: *`) is the default, so a wrong GUID
   returns 404 instead of creating a record.
 - **Upsert Record** — full upsert / create-only / update-only / ETag-guarded
-  variants, by GUID or alternate key (alternate key: Code tab only).
+  variants, by GUID or alternate key. By alternate key, the result says
+  whether Dataverse created (201) or updated (200) the row when
+  `return=representation` is on, and shows the returned row.
 - **Delete Record** — `DELETE /<set>(<id>)` with a typed-confirmation safety
-  affordance + cascade-impact preview. Single-property delete via
-  `DELETE /<set>(<id>)/<col>` is composed for the Code tab.
+  affordance + cascade-impact preview. Clear one column with a single-property
+  `DELETE /<set>(<id>)/<col>`.
 - **Merge Records** — `POST /Merge` for `account` / `contact` / `lead` /
   `incident` with target + subordinate record cards, field-override matrix,
   and PerformParentingChecks / SuppressDuplicateDetection settings.
+
+> Single-column PUT, single-property DELETE and alternate-key Upsert are sent
+> through ToolBox's `$batch` as one request each, since ToolBox's typed calls
+> can't express them. ToolBox's own impersonation setting doesn't reach them:
+> to run them as another user, turn on `MSCRMCallerID` or `CallerObjectId` in
+> HTTP headers. Dataverse doesn't support `If-Match` on a single column, so the
+> Precondition pane doesn't apply to the first two. ToolBox can't send an
+> alternate-key value containing `%`; address that row by its GUID. Because
+> they go through `$batch`, their results' **Headers** tab shows Dataverse's
+> real response headers, and after an Upsert **Use as If-Match** puts the
+> returned ETag into the Precondition pane for the next Send.
 
 ### 📦 Bulk group
 
@@ -159,11 +177,25 @@ has C# / HTTP / Python / PPTB.
   bypass headers on Associate / Disassociate; the Headers pane marks the
   rest as Code tab only. `Authorization` / `Cookie` headers are never sent,
   saved or exported.
+- **Request variables** — Write `{{name}}` in a record id (By GUID), a text
+  field, a filter value, an alternate-key value, a header, a Batch item or the
+  JSON body, and set its value in More actions → **Variables…** (or the `{x}`
+  button in the URL bar). Values are per environment, kept in ToolBox's
+  settings; the URL bar, Code tab and Send use them, and saved requests keep
+  the `{{name}}`. A **Secret** variable is masked, never saved with a request
+  or in run history, and shows as `{{name}}` in the URL bar and Code tab.
+  Number, choice, yes/no and lookup values take a variable through the JSON
+  body. A request can also have its own variables (**This request** in the
+  dialog), saved with it and used before the environment's. **Save as
+  variable** on a result keeps a created record's id or a returned ETag for
+  the next request.
 - **Import a cURL command** — More actions → **Import cURL command…** opens a
   pasted `curl` command (a browser's Copy as cURL, or DRS's own cURL code) in
-  the mode that sends it: Retrieve Multiple / Single, Create, Update, Upsert,
-  Delete, Execute Action / Custom API / Custom Action, or `$batch`. It's
-  filled in, not run, and credentials and browser headers are left out.
+  the mode that sends it: Retrieve Multiple / Single, Create, Update (a row,
+  or one column with `PUT`), Upsert, Delete, Associate / Disassociate
+  (`$ref`), Execute Action / Function / Custom API / Custom Action, or
+  `$batch`. It's filled in, not run, and credentials and browser headers are
+  left out.
 - **Antipattern advisories** — Surfaces real-time guidance per the
   [Microsoft query-antipatterns doc](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/query-antipatterns):
   `FilteringOnCalculatedColumns`, `LargeAmountOfLogicalAttributes`, large-text
@@ -175,19 +207,52 @@ has C# / HTTP / Python / PPTB.
 - **Code generators** — Every single-request mode emits the same request as `fetch`,
   `Xrm.WebApi` (CRUD helpers or `Xrm.WebApi.online.execute`),
   `Xrm.WebApi.online.executeMultiple`, `XMLHttpRequest`, C# `HttpClient`,
-  PowerShell `Invoke-RestMethod`, cURL, a JSON description and an OpenAPI 3
-  document, plus a field-by-field Power Automate (Dataverse connector) sheet.
-  Multi-request pipelines render as full ordered sequences.
+  Python `requests`, PowerShell `Invoke-RestMethod`, cURL, a JSON description
+  and an OpenAPI 3 document, plus a field-by-field Power Automate (Dataverse
+  connector) sheet. Multi-request pipelines render as full ordered sequences.
+- **SDK code** — **C# SDK** writes the request as `ServiceClient` calls:
+  `QueryExpression` (conditions, orders, `TopCount`, paging and the total
+  count), `Entity` with `Create` / `Update` / `Upsert` / `Delete`,
+  `Associate` / `Disassociate` and `OrganizationRequest`. **PowerShell (Xrm)**
+  uses the Microsoft.Xrm.Data.PowerShell cmdlets, with FetchXML for queries.
+  Values are typed from the table's metadata (`EntityReference`,
+  `OptionSetValue`, `Money`, …), the bypass headers become optional
+  parameters and an ETag a `RowVersion`. When a request has no faithful SDK
+  form (`$expand`, lambdas, `$apply`, deep insert, file bytes), the snippet
+  says why instead of guessing, and the C# one sends the Web API request
+  through `ServiceClient.ExecuteWebRequest`.
 - **Saved-request library** — per-connection, versioned, up to 200 requests
   across all modes, with auto-suggested names, rename / delete / overwrite and
   dirty-state detection. Export / import as JSON, export as a Postman /
   Insomnia / Bruno collection, and copy or move requests from other
   connections. A library that can't be read is never overwritten.
+- **Import a Postman, Insomnia or Bruno collection** — the Saved library's
+  **Import** also takes a collection file. Each request is listed with the
+  mode it opens (the same ones as the cURL import) or why it can't be
+  imported, and the ones you pick are saved, not run. The file's
+  `{{baseUrl}}` becomes the connection you're on, other `{{name}}`
+  placeholders are kept, and the values the file gives them are saved with
+  each request.
 - **Recent runs** — click a run to restore it into its mode. Runs are kept
   across restarts, per environment (the last 200, without response bodies or
   credential / impersonation headers), and **Show all** searches them. Turn
   the history off or clear it in Settings. Each mode keeps its unsaved request
   when you switch modes.
+- **Compare runs** — pick two of a mode's runs from this session and see the
+  rows added, removed and changed (matched on the primary key), the columns
+  that differ, or a JSON diff of the bodies. Responses are kept in memory
+  only, for the session.
+- **Run on both connections** — pick a second connection when ToolBox
+  launches DRS, and **Run on both** sends the request to each and compares
+  the responses. Writes (Create, Execute Action, Execute Workflow) ask first,
+  naming both environments.
+- **Before and after** — Update and Upsert can read the row before and after
+  sending, and show every column that changed, plug-ins' changes included.
+- **Request tests** — checks on the status, time, body or headers of every
+  response, saved with the request, and rules that set a variable from the
+  response for the next request.
+- **Collection runner** — run saved requests in order with their tests, and
+  get a pass / fail report.
 - **Results** — CSV export (formulas neutralised for spreadsheets), JSON
   export, Copy as TSV, and response-size hints.
 - **Accessibility** — labelled inputs, readable badges and live-region
@@ -243,7 +308,7 @@ has C# / HTTP / Python / PPTB.
 Dataverse Request Studio is available as a tool in Power Platform ToolBox.
 Install it from the tool gallery or load it as a custom tool. Stable releases
 are published to npm under the `latest` tag. Prereleases of the next version
-are published under the `beta` tag (for example `1.7.0-beta.1`) and use the
+are published under the `beta` tag (for example `1.8.0-beta.1`) and use the
 gold Insider icon.
 
 ### Choose the entity scope
@@ -428,9 +493,12 @@ src/
     binaryBuilders.ts        — file / image / attachment pipelines
     codeGenerators.ts        — fetch, Xrm.WebApi (+ executeMultiple), XHR,
                                Power Automate, C#, Python, PowerShell, cURL, JSON
+    sdkCodegen.ts            — C# SDK (ServiceClient) and PowerShell
+                               (Microsoft.Xrm.Data.PowerShell)
     openApiGenerator.ts      — OpenAPI 3 document for the current request
     collectionFormats.ts, savedToCollection.ts
                              — Postman / Insomnia / Bruno collection export
+    collectionImport/        — Postman / Insomnia / Bruno collection import
     bulkWrite*.ts, bulkDelete*.ts, batch/
                              — Bulk Write, Bulk Delete Job, $batch engine
     sensitiveHeaders.ts      — credential / impersonation header policy
@@ -501,6 +569,7 @@ Dataverse API)
 | Retrieve Single (by GUID) | ✅ |
 | `@odata.nextLink` paging, Retrieve all | ✅ |
 | `Prefer: odata.maxpagesize` (page size) | ✅ |
+| Change tracking (`Prefer: odata.track-changes`, `@odata.deltaLink`) | ✅ |
 | Predefined / user queries (incl. over related records) | ✅ |
 | `$apply` (groupby / aggregate) | ✅ |
 | Lambda filter (`any` / `all`) | ✅ |
@@ -511,8 +580,8 @@ Dataverse API)
 | Optimistic concurrency (`If-Match` / `If-None-Match`) | ✅ |
 | `MSCRM.*` bypass family (custom plug-ins, flows, async) | ✅ |
 | Impersonation (`MSCRMCallerID` / `CallerObjectId`) on every mode | ✅ |
-| Single-property PUT / DELETE | 📝 |
-| Alternate-key upsert | 📝 |
+| Single-property PUT / DELETE | ✅ (sent through `$batch`) |
+| Alternate-key upsert | ✅ (sent through `$batch`) |
 | Associate / Disassociate (collection + single-valued) | ✅ |
 | Merge (account / contact / lead / incident) | ✅ |
 | Execute Action (OOB / Custom API / Custom Action) | ✅ |
@@ -542,13 +611,9 @@ Planned work is tracked in the repository's
 and [issues](https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues).
 Ideas under consideration include:
 
-- Request variables (`{{var}}`) and persistent request history
 - FetchXML and Dataverse Search API modes
 - A metadata browser mode
 - Comparing responses across runs or environments
-- Importing Postman / Insomnia collections
-- More code-generation targets (C# ServiceClient / IOrganizationService, the
-  PowerShell Dataverse module)
 
 ---
 

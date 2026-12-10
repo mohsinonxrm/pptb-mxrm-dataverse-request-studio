@@ -32,6 +32,8 @@
 // of the request — it tracks "has the user edited since last execute".
 // We strip it on serialize and re-init it as `new Set()` on deserialize.
 
+import { normalizeRequestVariables } from '../engine/variables';
+import { normalizeTests, type TestRule } from '../engine/tests/requestTests';
 import type {
   RetrieveMultipleState,
   RetrieveSingleState,
@@ -163,6 +165,20 @@ export interface SavedRequest {
   lastRunAt?: number;
   /** Entry shape version (SAVED_SCHEMA_VERSION); missing on pre-#105 entries = 1. */
   schemaVersion?: number;
+  /**
+   * The request's own `{{name}}` values (#227), used before the
+   * environment's. Never secret. Absent when it has none.
+   */
+  variables?: { name: string; value: string }[];
+  /** The request's tests (#267). Absent when it has none. */
+  tests?: TestRule[];
+  /**
+   * When it was first saved (#267): unlike `savedAt`, saving over it keeps
+   * it, so the collection runner can run requests in the order they were
+   * made. A collection import stamps it in the file's order. Absent on
+   * entries saved before it existed (`savedAt` stands in).
+   */
+  createdAt?: number;
 }
 
 /**
@@ -816,6 +832,10 @@ function listOf(v: unknown, label: string): UrlPart[] {
   return Array.isArray(v) ? v.map((x) => [label, x] as const) : v == null ? [] : [[label, v]];
 }
 
+/** True for a value that's one `{{name}}` placeholder and nothing else. */
+const isWholePlaceholder = (v: unknown): boolean =>
+  typeof v === 'string' && /^\{\{\s*[A-Za-z_][A-Za-z0-9_.-]*\s*\}\}$/.test(v);
+
 /**
  * Why an entry from outside this library (an import file, another
  * connection's library) can't be loaded safely, or null (#221). Its ids must
@@ -827,11 +847,14 @@ export function importedEntryProblem(e: SavedRequest): string | null {
   const s = e.state as Record<string, unknown>;
   const parts = IMPORT_URL_PARTS[e.modeId]?.(s) ?? { ids: [], names: [] };
   const names: UrlPart[] = [['Table', s.table], ...parts.names];
-  for (const [label, value] of [...parts.ids, ...names]) {
+  // A record id can be a `{{name}}` placeholder (#227): the mode checks its
+  // value, resolved, before anything is sent.
+  const ids = parts.ids.filter(([, value]) => !isWholePlaceholder(value));
+  for (const [label, value] of [...ids, ...names]) {
     if (value != null && typeof value !== 'string') return `${label} isn't text.`;
   }
   const text = (ps: UrlPart[]) => ps as ReadonlyArray<readonly [string, string | null | undefined]>;
-  const reason = invalidUrlPartReason(text(parts.ids), text(names));
+  const reason = invalidUrlPartReason(text(ids), text(names));
   if (reason) return reason;
   try {
     return parts.problems?.()[0] ?? null;
@@ -883,9 +906,24 @@ export function parseSavedImport(text: string): {
     if (!isUsableEntry(e)) continue;
     const problem = importedEntryProblem(e);
     if (problem) problems.push(`"${e.name}": ${problem}`);
-    else entries.push(e);
+    else entries.push(withCleanVariables(e));
   }
   return { entries, invalid: raw.length - entries.length, problems };
+}
+
+/**
+ * An imported entry's request variables (#227) and tests (#267), cleaned;
+ * none → the field dropped. A malformed test never reaches the evaluator.
+ */
+function withCleanVariables(e: SavedRequest): SavedRequest {
+  const { variables, tests, ...rest } = e;
+  const clean = normalizeRequestVariables(variables);
+  const cleanTests = normalizeTests(tests);
+  return {
+    ...rest,
+    ...(clean.length ? { variables: clean } : {}),
+    ...(cleanTests.length ? { tests: cleanTests } : {}),
+  };
 }
 
 // ── Hash + dirty detection ────────────────────────────────────────────
@@ -1245,4 +1283,13 @@ export function newSavedId(): string {
     return `sv_${crypto.randomUUID()}`;
   }
   return `sv_${Date.now().toString(36)}_${Math.floor(Math.random() * 1e6).toString(36)}`;
+}
+
+/** First of `name (2)`, `name (3)`, … not yet taken: names are unique in a library (#125). */
+export function freeSavedName(name: string, isTaken: (n: string) => boolean): string {
+  const base = name.replace(/\s*\(\d+\)$/, '');
+  for (let n = 2; ; n++) {
+    const candidate = `${base} (${n})`;
+    if (!isTaken(candidate)) return candidate;
+  }
 }

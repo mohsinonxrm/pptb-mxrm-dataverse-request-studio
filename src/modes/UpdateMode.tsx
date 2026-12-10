@@ -36,6 +36,8 @@ import {
   ArrowSwap20Filled,
   Checkmark16Filled,
   Warning20Filled,
+  BranchCompare20Regular,
+  BranchCompare20Filled,
 } from '@fluentui/react-icons';
 import {
   Caption1,
@@ -52,29 +54,28 @@ import { MainTabs, type MainTab } from '../shell/MainTabs';
 import { UrlBar } from '../shell/UrlBar';
 import { ModeShell } from '../shell/ModeShell';
 import { notify } from '../shell/dialogs';
+import { getSession } from '../host/pptbBridge';
 import { PaneHead } from '../editors/PaneHead';
 import { TargetEditor } from '../editors/TargetEditor';
 import { SelectEditor } from '../editors/SelectEditor';
 import { FieldSetEditor } from '../editors/FieldSetEditor';
-import { PreferEditor, emptyPrefer, preferToHeaderString } from '../editors/PreferEditor';
-import { HeadersEditor, defaultWriteHeaders, headerItemsToObject } from '../editors/HeadersEditor';
+import { PreferEditor, preferToHeaderString } from '../editors/PreferEditor';
+import { HeadersEditor, headerItemsToObject } from '../editors/HeadersEditor';
 import { BypassEditor, summarize as summarizeBypass } from '../editors/BypassEditor';
 import { detectBypassAdvisories } from '../engine/bypassAdvisories';
 import { disabledReasonFromAdvisories, type Advisory } from '../primitives/advisories';
+import { BatchTransportNote } from '../primitives/BatchTransportNote';
 import { PreconditionEditor, etagProblem } from '../editors/PreconditionEditor';
 import { UpdateDiffPane } from '../editors/UpdateDiffPane';
 import { CodeView } from '../views/CodeView';
 import { ResultsView } from '../views/ResultsView';
+import { BeforeAfterPane } from '../editors/BeforeAfterPane';
+import { BeforeAfter, type BeforeAfterRun } from '../shell/compare/BeforeAfter';
 import { findTable, findColumn } from '../metadata/metadata';
 import { findRequestType } from '../registry/requestTypes';
 import { buildUpdate, buildUpdateBody } from '../engine/urlBuilder';
 import { runtime, type ExecResult } from '../engine/runtime';
-import {
-  defaultBypassOptions,
-  type UpdateState,
-  type CreateFieldValue,
-  type UpdateMethod,
-} from '../state/writeState';
+import { type UpdateState, type CreateFieldValue, type UpdateMethod } from '../state/writeState';
 import type { RecentRun } from '../state/readState';
 import type { ThemeMode } from '../theme/theme';
 import { useLiveTable } from '../host/useLiveMetadata';
@@ -96,27 +97,15 @@ import { recordStatus } from '../primitives/clauseStatus';
 import { isColumnInScope, useAdvancedFindOnly } from '../state/metadataScope';
 import { addRun, useRecentRuns } from '../state/runHistory';
 import { useImportedRequest } from '../state/modeHandoff';
+import { useResolvedState } from '../host/requestVariables';
 import { importUpdate } from '../engine/curlImport/applyImport';
 import { composeHeaderItems } from '../engine/requestHeaders';
+import { initialUpdateState } from '../state/initialModeStates';
 
 // ──────────────────────────────────────────────────────────────
 // Initial state
 // ──────────────────────────────────────────────────────────────
-const initialState = (): UpdateState => ({
-  table: '',
-  recordId: null,
-  method: 'PATCH',
-  putColumn: null,
-  fieldValues: {},
-  nullFields: [],
-  rawBody: null,
-  prefer: { ...emptyPrefer(), formattedValues: true, returnRepresentation: false },
-  headers: defaultWriteHeaders(),
-  returnSelect: [],
-  concurrency: { kind: 'update-only' }, // If-Match: * default
-  bypass: defaultBypassOptions(),
-  dirty: new Set(),
-});
+const initialState = initialUpdateState;
 
 // GUID shape — match what RecordPicker accepts. Invalid GUIDs short-circuit
 // the live fetch (no point sending a malformed id over the wire) and
@@ -132,12 +121,18 @@ type RootClauseId =
   | 'prefer'
   | 'returnselect'
   | 'headers'
-  | 'bypass';
+  | 'bypass'
+  | 'beforeafter';
 
 export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
   const type = findRequestType('update');
   const draft = useModeDraft('update', deserializeUpdate, initialState);
   const [state, setState] = useState(draft.state);
+  // Variables (#227): `sent` has every {{name}} resolved, for validation and
+  // Execute; `shown` keeps secrets as written, for the URL bar, Code tab and
+  // run history. Drafts and saved requests keep `state`, placeholders and all.
+  const vars = useResolvedState(state);
+  const { sent, shown } = vars;
   // Live-metadata subscription so child editors re-render when columns/relationships land.
   // We also need the loading flag so the Diff pane doesn't flash "Couldn't load"
   // during the brief window between (a) picker firing → recordId set, and
@@ -154,6 +149,8 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
   const [activePath, setActivePath] = useState<string>('target');
   const [tab, setTab] = useState<MainTab>('builder');
   const [result, setResult] = useState<ExecResult | null>(null);
+  // Before and after (#231): this run's reads, when switched on.
+  const [beforeAfter, setBeforeAfter] = useState<BeforeAfterRun | null>(null);
   // Whether the request that produced `result` asked for return=representation.
   const [sentReturnRep, setSentReturnRep] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -175,9 +172,11 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
       : '';
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const built = useMemo(() => buildUpdate(state), [state, liveTable]);
+  const built = useMemo(() => buildUpdate(shown), [shown, liveTable]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const body = useMemo(() => buildUpdateBody(state), [state, liveTable]);
+  const body = useMemo(() => buildUpdateBody(shown), [shown, liveTable]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
+  const sentBody = useMemo(() => buildUpdateBody(sent), [sent, liveTable]);
   const tbl = findTable(state.table);
 
   // What the Diff pane compares against the record: the PATCH that will
@@ -187,20 +186,20 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
     values: Record<string, CreateFieldValue>;
     note: { intent: 'info' | 'warning'; text: string } | null;
   } => {
-    const sent = sentFieldValues(tbl, state.rawBody, state.fieldValues, state.nullFields);
-    if (!sent.fromJson) return { values: sent.values, note: null };
-    if (sent.error) {
+    const out = sentFieldValues(tbl, shown.rawBody, shown.fieldValues, shown.nullFields);
+    if (!out.fromJson) return { values: out.values, note: null };
+    if (out.error) {
       return {
-        values: sent.values,
+        values: out.values,
         note: {
           intent: 'warning',
-          text: `The JSON body is invalid (${sent.error}), so there is nothing to compare.`,
+          text: `The JSON body is invalid (${out.error}), so there is nothing to compare.`,
         },
       };
     }
-    const skipped = sent.unmapped.map((u) => u.key);
+    const skipped = out.unmapped.map((u) => u.key);
     return {
-      values: sent.values,
+      values: out.values,
       note: {
         intent: 'info',
         text:
@@ -211,7 +210,7 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
       },
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.rawBody, state.fieldValues, state.nullFields, tbl, liveTable]);
+  }, [shown.rawBody, shown.fieldValues, shown.nullFields, tbl, liveTable]);
 
   const markDirty = (id: string) =>
     setState((s) => {
@@ -240,14 +239,16 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
   const [originalLoading, setOriginalLoading] = useState(false);
   const [originalError, setOriginalError] = useState<string | null>(null);
 
+  // The resolved record id (#227): a {{name}} that isn't a GUID isn't fetched.
+  const sentRecordId = sent.recordId;
   useEffect(() => {
     let cancelled = false;
     setOriginalError(null);
-    if (!state.recordId || !state.table || !tbl) {
+    if (!sentRecordId || !state.table || !tbl) {
       setOriginalRow(null);
       return;
     }
-    if (!isValidGuid(state.recordId)) {
+    if (!isValidGuid(sentRecordId)) {
       setOriginalRow(null);
       return;
     }
@@ -261,7 +262,7 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
     setOriginalLoading(true);
     // Use the same leading-slash URL form as executeRetrieveSingle — PPTB's
     // queryData is reliable with this form for single-record fetches.
-    const url = `/${tbl.entitySetName}(${state.recordId})`;
+    const url = `/${tbl.entitySetName}(${sentRecordId})`;
     window.dataverseAPI
       .queryData(url)
       .then((res) => {
@@ -300,7 +301,7 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
     return () => {
       cancelled = true;
     };
-  }, [state.recordId, state.table, tbl]);
+  }, [sentRecordId, state.table, tbl]);
 
   // Pull the real ETag out of the fetched row (Dataverse responses carry it
   // as `@odata.etag`). When we don't have a row yet, currentEtag stays null —
@@ -334,7 +335,7 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
   };
 
   const onLoadSaved = (entry: SavedRequest) => {
-    if (entry.modeId !== 'update') return;
+    if (entry.modeId !== 'update') return false;
     const snap = entry.state as SerializedUpdateState;
     if (entities.length > 0 && !entities.some((e) => e.logicalName === snap.table)) {
       notify(
@@ -342,7 +343,7 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
           `isn't available in this environment. The solution may have been ` +
           `removed or you may be connected to a different org.`,
       );
-      return;
+      return false;
     }
     setState(deserializeUpdate(snap));
     setLastSavedId(entry.id);
@@ -395,43 +396,69 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
 
   // ── Execute guards ──
   // JSON mode: the typed body is what's sent, so count its keys.
-  const jsonMode = state.rawBody != null;
-  const jsonBlocker = state.method === 'PATCH' ? rawBodyBlocker(state.rawBody) : null;
-  const fieldCount = jsonMode ? Object.keys(body).length : Object.keys(state.fieldValues).length;
+  // Checked on the resolved request (#227): that's what Execute sends.
+  const jsonMode = sent.rawBody != null;
+  const jsonBlocker = sent.method === 'PATCH' ? rawBodyBlocker(sent.rawBody) : null;
+  const fieldCount = jsonMode ? Object.keys(sentBody).length : Object.keys(sent.fieldValues).length;
   const putValueOk =
-    state.method !== 'PUT' ||
-    (state.putColumn != null && state.fieldValues[state.putColumn] != null);
+    sent.method !== 'PUT' || (sent.putColumn != null && sent.fieldValues[sent.putColumn] != null);
   const disabledReason = !tbl
     ? 'Pick a target table first.'
-    : !state.recordId
+    : !sent.recordId
       ? 'Pick a record to update.'
-      : !isValidGuid(state.recordId)
+      : !isValidGuid(sent.recordId)
         ? 'Record id is not a valid GUID.'
-        : state.method === 'PUT'
-          ? !state.putColumn
+        : sent.method === 'PUT'
+          ? !sent.putColumn
             ? 'Pick a column for the PUT.'
             : !putValueOk
-              ? `Set a value for ${state.putColumn}.`
+              ? `Set a value for ${sent.putColumn}.`
               : null
           : jsonBlocker ||
             (fieldCount === 0
               ? 'No field changes — nothing to PATCH. Pick at least one field to update.'
-              : Object.keys(body).length === 0
+              : Object.keys(sentBody).length === 0
                 ? 'Body is empty — set at least one value.'
                 : null) ||
-            (state.concurrency.kind === 'etag' && etagProblem(state.concurrency.etag)
-              ? etagProblem(state.concurrency.etag)
-              : state.headers.some((h) => h.enabled && !h.name)
+            (sent.concurrency.kind === 'etag' && etagProblem(sent.concurrency.etag)
+              ? etagProblem(sent.concurrency.etag)
+              : sent.headers.some((h) => h.enabled && !h.name)
                 ? 'Fix empty header name.'
                 : null);
 
   const onExecute = async () => {
     setLoading(true);
-    const res = await runtime.update(state, headerItemsToObject(effectiveHeaders, null));
+    // Before and after (#231): the whole row, read around the update.
+    const rowPath = sent.beforeAfter && tbl ? `/${tbl.entitySetName}(${sent.recordId})` : null;
+    const confirmedEnv = getSession().environmentUrl;
+    setBeforeAfter(rowPath ? { before: null, after: null } : null);
+    const before = rowPath ? await runtime.readRow(rowPath) : null;
+    // The read takes time: send only to the environment the user confirmed
+    // (the URL bar checked it just before calling this).
+    if (rowPath && getSession().environmentUrl !== confirmedEnv) {
+      setBeforeAfter(null);
+      setLoading(false);
+      notify(
+        'The connection changed while the row was being read. Send again to confirm the new target.',
+        { title: 'Not sent' },
+      );
+      return;
+    }
+    const res = await runtime.update(sent, headerItemsToObject(composeHeaderItems(sent), null));
     setResult(res);
-    setSentReturnRep(state.prefer.returnRepresentation);
-    setLoading(false);
+    // PUT has no Prefer pane and sends no Prefer (#225).
+    setSentReturnRep(state.method !== 'PUT' && state.prefer.returnRepresentation);
+    // The outcome shows now; the after read fills in under it.
     setTab('results');
+    if (rowPath && before) {
+      setBeforeAfter({
+        before,
+        after: null,
+        ...(res.ok ? {} : { skipped: 'The update failed, so the row wasn’t read again.' }),
+      });
+      if (res.ok) setBeforeAfter({ before, after: await runtime.readRow(rowPath) });
+    }
+    setLoading(false);
     setRecents(
       addRun({
         snapshot: currentSerialized,
@@ -447,55 +474,26 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
   };
 
   // ── Compose effective headers ──
-  const effectiveHeaders = useMemo(() => composeHeaderItems(state), [state]);
+  const effectiveHeaders = useMemo(() => composeHeaderItems(shown), [shown]);
 
-  // ── Advisories — bypass family + PUT-method unsupported + GUID shape ──
-  //
-  // Same family as Delete's single-property case: PPTB's dataverseAPI.update
-  // is PATCH-only. There's no method to issue `PUT /<entityset>(<id>)/<col>`.
-  // We still let the user author the request (correct URL + body in the Code
-  // tab) but block Execute and explain why.
+  // ── Advisories — bypass family + GUID shape ──
+  // PUT of one column runs too: Execute sends it as a one-part $batch (#225).
   const advisories = useMemo<Advisory[]>(() => {
     const out: Advisory[] = [...detectBypassAdvisories(state.bypass, 'bypass')];
 
-    if (state.table && state.recordId && !isValidGuid(state.recordId)) {
+    if (state.table && sent.recordId && !isValidGuid(sent.recordId)) {
       out.push({
         id: 'upd-bad-guid',
         severity: 'error',
         source: 'validation',
         focusNode: 'target',
         title: 'Invalid record id',
-        body: `"${state.recordId}" isn't a valid GUID. The update will fail at the wire.`,
-      });
-    }
-
-    if (state.method === 'PUT') {
-      out.push({
-        id: 'upd-put-unsupported',
-        severity: 'error',
-        source: 'validation',
-        focusNode: 'method',
-        title: "PUT single-column isn't supported by the PPTB host",
-        body: (
-          <>
-            DRS authors the correct request{' '}
-            <code>
-              PUT /{tbl?.entitySetName ?? '&lt;set&gt;'}(&lt;id&gt;)/
-              {state.putColumn ?? '&lt;column&gt;'}
-            </code>{' '}
-            with body <code>{'{ "value": <scalar> }'}</code>, but PPTB&apos;s{' '}
-            <code>dataverseAPI.update</code> is PATCH-only — there&apos;s no raw-request hook for
-            property-path URLs. To set one column from inside PPTB, switch back to{' '}
-            <strong>PATCH</strong> with a single field in the body — it&apos;s functionally
-            equivalent. To use the PUT pattern, copy the URL + body from the Code tab and run it
-            from Postman / curl / the JS SDK / Power Automate.
-          </>
-        ),
+        body: `"${shown.recordId}" isn't a valid GUID. The update will fail at the wire.`,
       });
     }
 
     return out;
-  }, [state.bypass, state.table, state.recordId, state.method, state.putColumn, tbl]);
+  }, [state.bypass, state.table, sent.recordId, shown.recordId]);
   const bypassBlocker = disabledReasonFromAdvisories(advisories);
 
   // ── Sidebar ──
@@ -504,8 +502,9 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
   const methodBadge = isPut
     ? `PUT /${state.putColumn ?? '?'}`
     : `PATCH · ${fieldCount} field${fieldCount === 1 ? '' : 's'}`;
-  const ifMatchBadge =
-    state.concurrency.kind === 'update-only'
+  const ifMatchBadge = isPut
+    ? 'n/a for single column'
+    : state.concurrency.kind === 'update-only'
       ? '* (any)'
       : state.concurrency.kind === 'etag' &&
           currentEtag &&
@@ -538,7 +537,7 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
             (originalRow && tbl ? String(originalRow[tbl.primaryName] ?? '') : '') ||
             (state.recordId ? '(loading record…)' : 'Pick a record'),
           // The one badge rule (#296, #417), as the drawer's blockers say it.
-          status: recordStatus(state.recordId, !!tbl),
+          status: recordStatus(sent.recordId, !!tbl),
           dirty: state.dirty.has('target'),
         },
       ],
@@ -645,6 +644,22 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
         ]
       : []),
     {
+      id: 'beforeafter',
+      label: 'Compare',
+      meta: state.beforeAfter ? 'before and after' : 'off',
+      items: [
+        {
+          id: 'beforeafter',
+          icon: BranchCompare20Regular,
+          iconFilled: BranchCompare20Filled,
+          label: 'Before and after',
+          badge: state.beforeAfter ? 'on' : null,
+          badgeAppearance: 'ghost' as const,
+          dirty: state.dirty.has('beforeafter'),
+        },
+      ],
+    },
+    {
       id: 'headers',
       label: 'Headers',
       meta: `${state.headers.filter((h) => h.enabled).length} active`,
@@ -733,7 +748,7 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
       pane = (
         <UpdateDiffPane
           table={state.table}
-          recordId={state.recordId}
+          recordId={shown.recordId}
           fieldValues={diff.values}
           sourceNote={diff.note}
           original={originalRow}
@@ -787,6 +802,11 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
           available={['none', 'update-only', 'etag']}
           currentEtag={currentEtag}
           group="write"
+          notApplicable={
+            state.method === 'PUT'
+              ? "Not sent with a single-column PUT: Dataverse doesn't support If-Match on a column's URL and rejects the request. Switch back to PATCH to use optimistic concurrency."
+              : null
+          }
         />
       );
       break;
@@ -818,6 +838,16 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
         />
       );
       break;
+    case 'beforeafter':
+      pane = (
+        <BeforeAfterPane
+          checked={!!state.beforeAfter}
+          // Off is no field at all, so a save made before it existed stays clean.
+          onChange={(on) => set('beforeAfter', on || undefined, 'beforeafter')}
+          group="write"
+        />
+      );
+      break;
     case 'bypass':
       pane = (
         <BypassEditor
@@ -829,7 +859,11 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
       break;
   }
 
-  const headersMap = headerItemsToObject(effectiveHeaders, preferToHeaderString(state.prefer));
+  // PUT hides the Prefer pane, and Execute sends no Prefer with it (#225).
+  const headersMap = headerItemsToObject(
+    effectiveHeaders,
+    isPut ? null : preferToHeaderString(state.prefer),
+  );
   const codeInputs = {
     method: state.method,
     built,
@@ -871,6 +905,7 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
           onExecute={onExecute}
           advisories={advisories}
           onAdvisoryFocus={setActivePath}
+          variables={vars}
         />
       }
     >
@@ -885,12 +920,13 @@ export function UpdateMode({ themeMode }: { themeMode: ThemeMode }) {
             writeContext={{
               operation: 'update',
               table: state.table,
-              recordId: state.recordId,
+              recordId: sent.recordId,
               returnRepresentation: sentReturnRep,
               recordName:
                 pickedPrimaryFromPicker ||
                 (originalRow && tbl ? String(originalRow[tbl.primaryName] ?? '') : null),
             }}
+            afterWriteCard={beforeAfter && <BeforeAfter run={beforeAfter} />}
           />
         )}
       </MainTabs>
@@ -1076,6 +1112,7 @@ function MethodPane({
               . Switch to <strong>Field set</strong> in the sidebar to edit the value.
             </MessageBarBody>
           </MessageBar>
+          <BatchTransportNote style={{ marginTop: 8 }} />
         </div>
       )}
     </div>

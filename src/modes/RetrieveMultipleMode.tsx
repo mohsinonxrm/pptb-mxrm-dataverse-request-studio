@@ -44,8 +44,8 @@ import { FilterEditor } from '../editors/filter/FilterEditor';
 import { OrderbyEditor } from '../editors/OrderbyEditor';
 import { TopEditor, CountEditor } from '../editors/TopCountEditors';
 import { ApplyEditor, emptyApply } from '../editors/ApplyEditor';
-import { PreferEditor, emptyPrefer, preferToHeaderString } from '../editors/PreferEditor';
-import { HeadersEditor, defaultReadHeaders, headerItemsToObject } from '../editors/HeadersEditor';
+import { PreferEditor, preferToHeaderString } from '../editors/PreferEditor';
+import { HeadersEditor, headerItemsToObject } from '../editors/HeadersEditor';
 import { ExpandRouter } from '../editors/expand/ExpandRouter';
 import {
   hasCollectionExpandWithNestedExpand,
@@ -53,7 +53,7 @@ import {
 } from '../editors/expand/expandTree';
 import { CodeView } from '../views/LazyCodeView';
 import { ResultsView } from '../views/ResultsView';
-import { countRules, newId } from '../editors/filter/filterTree';
+import { countRules } from '../editors/filter/filterTree';
 import { findTable } from '../metadata/metadata';
 import { findRequestType } from '../registry/requestTypes';
 import { buildRetrieveMultiple } from '../engine/urlBuilder';
@@ -71,6 +71,7 @@ import {
   type SavedRequest,
   type SerializedRetrieveMultipleState,
   recentRunAsSavedEntry,
+  getOrgScope,
 } from '../state/savedRequests';
 import { useModeDraft, useStashModeDraft } from '../state/modeDrafts';
 import { usePublishSaveContext } from '../state/SaveContext';
@@ -91,41 +92,23 @@ import {
   type PagingStatus,
 } from '../views/results/pagedResults';
 import { addRun, useRecentRuns } from '../state/runHistory';
+import { putRunBody } from '../state/runBodies';
 import { useImportedRequest } from '../state/modeHandoff';
+import { useResolvedState } from '../host/requestVariables';
 import { importRetrieveMultiple } from '../engine/curlImport/applyImport';
 import { composeHeaders } from '../engine/requestHeaders';
+import {
+  changeTrackingAdvisories,
+  changeTrackingAvailability,
+  deltaLinkOf,
+} from '../engine/changeTracking';
+import { emptyFilter, initialRetrieveMultipleState } from '../state/initialModeStates';
 
 /** Sidebar nodes whose clauses Count only (#272) doesn't send. */
 const COUNT_ONLY_DROPPED = /^(select|orderby|top|expand|apply|prefer)(\/|$)/;
 
-// Empty initial state — the studio is a request *builder*; seeding it with
-// mock data confused users in PPTB ("why are there pre-filled rules against
-// a table I don't recognize?"). User picks the target table first; column-
-// driven clauses ($select / $filter / $orderby / $expand) come from live
-// metadata once a table is chosen.
-//
-// `top: 50` stays as a sensible default — it's a query-shape preference,
-// not metadata that would mislead anyone.
-const emptyFilter = () => ({
-  id: newId('root'),
-  type: 'group' as const,
-  combinator: 'and' as const,
-  rules: [],
-});
-
-const initialState = (): RetrieveMultipleState => ({
-  table: '',
-  select: [],
-  filter: emptyFilter(),
-  orderby: [],
-  top: 50,
-  countOn: false,
-  expand: [],
-  apply: emptyApply(),
-  prefer: emptyPrefer(),
-  headers: defaultReadHeaders(),
-  dirty: new Set(),
-});
+// A fresh request: no table, no rules (see state/initialModeStates).
+const initialState = initialRetrieveMultipleState;
 
 // Active sidebar paths — strings so the $expand tree can encode arbitrary depth
 // via slash-delimited segments like `expand/<id>/select` or
@@ -145,6 +128,11 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
   const type = findRequestType('retrieve-multiple');
   const draft = useModeDraft('retrieve-multiple', deserializeRetrieveMultiple, initialState);
   const [state, setState] = useState(draft.state);
+  // Variables (#227): `sent` has every {{name}} resolved, for validation and
+  // Execute; `shown` keeps secrets as written, for the URL bar, Code tab and
+  // run history. Drafts and saved requests keep `state`, placeholders and all.
+  const vars = useResolvedState(state);
+  const { sent, shown } = vars;
   // Default the active sidebar to 'target' so the user lands on the table
   // picker. Previously this opened on '$filter', which made no sense when
   // the initial state is empty (you can't filter against a table you haven't
@@ -222,9 +210,9 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
   }, [state.table, lastSavedHash, currentHash]);
 
   const built = useMemo(
-    () => buildRetrieveMultiple(state),
+    () => buildRetrieveMultiple(shown),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state, liveTable, related.version],
+    [shown, liveTable, related.version],
   );
   const tbl = findTable(state.table);
   const filterCount = useMemo(() => countRules(state.filter), [state.filter]);
@@ -256,7 +244,7 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
     // The library is mode-routed already (modeId filter in the popover),
     // but defend against a manually-hand-crafted bucket import: refuse
     // to hydrate from a non-retrieve-multiple snapshot.
-    if (entry.modeId !== 'retrieve-multiple') return;
+    if (entry.modeId !== 'retrieve-multiple') return false;
     // SaveContext erases the state type so storage stays mode-agnostic.
     // Cast back to our serialized shape now that we've routed by modeId.
     const snap = entry.state as SerializedRetrieveMultipleState;
@@ -278,7 +266,7 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
             `isn't available in this environment. The solution may have been ` +
             `removed or you may be connected to a different org.`,
         );
-        return;
+        return false;
       }
     }
     // Hydrate the state. `deserializeRetrieveMultiple` re-inits the
@@ -349,6 +337,15 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
   // The headers the run was sent with: later pages send the same ones, or a
   // page after the first would run as the signed-in user (#109).
   const runHeadersRef = useRef<Record<string, string> | undefined>(undefined);
+  // Whether the run's pages ask for change tracking (#233): the first
+  // request's pages do; a delta link's (Get changes) don't.
+  const runTrackChangesRef = useRef(false);
+  // Change tracking (#233): the newest @odata.deltaLink, kept when Get
+  // changes fails so it can be tried again; whether the shown result is a
+  // delta link's; and Get changes in flight.
+  const [deltaLink, setDeltaLink] = useState<string | null>(null);
+  const [isDeltaResult, setIsDeltaResult] = useState(false);
+  const [gettingChanges, setGettingChanges] = useState(false);
   // Bumped by Stop to end a Retrieve All, keeping the rows already merged.
   const pagingIdRef = useRef(0);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
@@ -364,6 +361,8 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
   // keeps that entry's row count in step with the grid (#211).
   const rowCountRef = useRef(0);
   const runRecentIdRef = useRef<string | null>(null);
+  // The environment the run was recorded in: its body stays there (#231).
+  const runScopeRef = useRef(getOrgScope());
 
   const startRun = () => {
     runIdRef.current += 1;
@@ -371,6 +370,7 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
     setPageError(null);
     setPagingNotice(null);
     setThrottledPause(false);
+    setGettingChanges(false);
     rowCountRef.current = 0;
     runRecentIdRef.current = null;
     return runIdRef.current;
@@ -382,6 +382,8 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
     setLoading(false);
     setResult(null);
     setRemovedFilter(null);
+    setDeltaLink(null);
+    setIsDeltaResult(false);
   };
 
   // `keepRemovedFilter` is only `true` for the run that "Run without
@@ -389,21 +391,28 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
   const onExecute = async (keepRemovedFilter?: unknown) => {
     if (keepRemovedFilter !== true) setRemovedFilter(null);
     const run = startRun();
+    const scope = getOrgScope();
     setLoading(true);
     setRunUrl(built.relativeUrl);
-    runPageSizeRef.current = state.prefer.maxpagesize;
-    runHeadersRef.current = headerItemsToObject(state.headers, null);
-    const res = await runtime.retrieveMultiple(state, runHeadersRef.current);
+    runPageSizeRef.current = sent.prefer.maxpagesize;
+    runHeadersRef.current = headerItemsToObject(sent.headers, null);
+    runTrackChangesRef.current = !!sent.prefer.trackChanges && !sent.countOnly;
+    setDeltaLink(null);
+    setIsDeltaResult(false);
+    const res = await runtime.retrieveMultiple(sent, runHeadersRef.current);
     // A newer Execute (e.g. Refresh clicked mid-flight) owns the results now.
     if (runIdRef.current !== run) return;
     setResult(res);
+    setDeltaLink((res.ok && deltaLinkOf(res.body)) || null);
     setLoading(false);
     setTab('results');
     const recentId = `r-${Date.now()}`;
     runRecentIdRef.current = recentId;
+    runScopeRef.current = scope;
     rowCountRef.current = topLevelRowCount(res.body) ?? 0;
     setRecents(
       addRun({
+        body: res.body,
         id: recentId,
         snapshot: currentSerialized,
         modeId: 'retrieve-multiple',
@@ -459,6 +468,8 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
   // keeps the rows + nextLink already loaded, so the user can retry.
   const commitPages = (batch: PageBatch) => {
     setResult((r) => (r ? mergePage(r, batch) : r));
+    // A change-tracked read's delta link comes with its last page (#233).
+    if (batch.deltaLink) setDeltaLink(batch.deltaLink);
     rowCountRef.current += batch.rows.length;
     // The Recent runs entry follows the grid (#211).
     const id = runRecentIdRef.current;
@@ -466,6 +477,11 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
     const summary = `${n.toLocaleString()} rows · ${batch.nextLink ? 'more available' : 'all pages'}`;
     if (id) setRecents((rs) => rs.map((x) => (x.id === id ? { ...x, rowCount: n, summary } : x)));
   };
+  // So does the body kept to compare runs (#231): every loaded page.
+  useEffect(() => {
+    const id = runRecentIdRef.current;
+    if (id && result) putRunBody('retrieve-multiple', id, result.body, runScopeRef.current);
+  }, [result]);
 
   const describePageError = (more: ExecResult) => {
     const msg = (more.body as { error?: { message?: string } } | null)?.error?.message;
@@ -502,6 +518,7 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
         nextLink,
         runPageSizeRef.current,
         runHeadersRef.current,
+        runTrackChangesRef.current,
       );
       if (status() !== 'current') return;
       if (!more.ok) {
@@ -529,7 +546,13 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
     try {
       const outcome = await retrieveAll({
         nextLink,
-        fetchPage: (url) => runtime.absoluteUrl(url, runPageSizeRef.current, runHeadersRef.current),
+        fetchPage: (url) =>
+          runtime.absoluteUrl(
+            url,
+            runPageSizeRef.current,
+            runHeadersRef.current,
+            runTrackChangesRef.current,
+          ),
         commit: commitPages,
         status,
       });
@@ -569,6 +592,30 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
     void fetchOneMorePage();
   };
 
+  // ── Change tracking: Get changes (#233) ──
+  // Runs the newest delta link through the same path as the next page
+  // (a relative queryData call), with the run's page size and headers but
+  // without odata.track-changes, as in Dataverse's example. The changes
+  // replace the grid; their delta link becomes the newest. A failure shows
+  // as the result and keeps the delta link, so Get changes can try again.
+  const getChanges = async () => {
+    const link = deltaLink;
+    if (!link || loading || gettingChanges) return;
+    const run = startRun();
+    setGettingChanges(true);
+    runTrackChangesRef.current = false;
+    const res = await runtime.absoluteUrl(link, runPageSizeRef.current, runHeadersRef.current);
+    // A newer Execute or a reset owns the results now.
+    if (runIdRef.current !== run) return;
+    setGettingChanges(false);
+    setResult(res);
+    setRunUrl(link);
+    setIsDeltaResult(true);
+    rowCountRef.current = topLevelRowCount(res.body) ?? 0;
+    const next = res.ok ? deltaLinkOf(res.body) : undefined;
+    if (next) setDeltaLink(next);
+  };
+
   // ── Advisories — query antipatterns + stripped wildcards ────────────
   // Detection runs on every render (cheap — pure tree walks); the
   // AdvisoryDrawer + URL-bar consume the result.
@@ -579,8 +626,7 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
     // and the active filter is the apply.prefilter (filter() stage). Feed the
     // correct one to the wildcard / antipattern detectors. Count only (#272)
     // never sends $apply, so its $filter is the one that counts.
-    const activeFilter =
-      state.apply.enabled && !state.countOnly ? state.apply.prefilter : state.filter;
+    const activeFilter = sent.apply.enabled && !sent.countOnly ? sent.apply.prefilter : sent.filter;
     const stripped = collectStrippedWildcards(activeFilter).map((w) => ({
       col: w.col,
       raw: w.raw,
@@ -589,8 +635,8 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
     }));
     // Antipatterns + wildcard rewrites.
     const antipatterns = detectRetrieveMultipleAntipatterns({
-      table: state.table,
-      select: state.select,
+      table: sent.table,
+      select: sent.select,
       filter: activeFilter,
       strippedWildcards: stripped,
     });
@@ -601,11 +647,11 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
     // etc. Most are caught at construction time by UI gates; this catches
     // anything that drifts in (saved requests, hand edits).
     const validations = validateRequest({
-      table: state.table,
-      filter: state.filter,
-      orderby: state.orderby,
-      expand: state.expand,
-      apply: state.apply,
+      table: sent.table,
+      filter: sent.filter,
+      orderby: sent.orderby,
+      expand: sent.expand,
+      apply: sent.apply,
     });
 
     // Dataverse rule (#126, confirmed live): when a collection-valued
@@ -617,11 +663,11 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
     // Other nested shapes that merely involve a collection (e.g. N:1 → 1:N)
     // keep a non-blocking warning; the server is the arbiter there.
     const collectionNested =
-      state.table && hasCollectionInvolvedNestedExpand(state.expand, state.table);
+      sent.table && hasCollectionInvolvedNestedExpand(sent.expand, sent.table);
     const collectionWithNested =
-      !!state.table && hasCollectionExpandWithNestedExpand(state.expand, state.table);
+      !!sent.table && hasCollectionExpandWithNestedExpand(sent.expand, sent.table);
     const nestingAdvisories: Advisory[] = [];
-    if (collectionWithNested && state.top != null) {
+    if (collectionWithNested && sent.top != null) {
       nestingAdvisories.push({
         id: 'nested-collection-top',
         severity: 'error',
@@ -644,7 +690,7 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
         learnMoreUrl:
           'https://learn.microsoft.com/en-us/power-apps/developer/data-platform/webapi/query/join-tables#nested-expand-on-collection-valued-navigation-properties',
       });
-    } else if (collectionNested && state.top != null) {
+    } else if (collectionNested && sent.top != null) {
       nestingAdvisories.push({
         id: 'nested-collection-top',
         severity: 'warning',
@@ -662,7 +708,7 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
           'https://learn.microsoft.com/en-us/power-apps/developer/data-platform/webapi/query/join-tables#nested-expand-on-collection-valued-navigation-properties',
       });
     }
-    if (collectionNested && state.orderby.length > 0) {
+    if (collectionNested && sent.orderby.length > 0) {
       nestingAdvisories.push({
         id: 'nested-collection-orderby',
         severity: 'error',
@@ -684,8 +730,16 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
       ...validations,
       ...nestingAdvisories,
       ...relatedMetadataAdvisories(related.pending, related.failed),
+      // Change tracking (#233): the options Dataverse rejects with it, from
+      // what the URL sends.
+      ...changeTrackingAdvisories({
+        trackChanges: sent.prefer.trackChanges,
+        countOnly: sent.countOnly,
+        tableMeta: findTable(sent.table),
+        queryParts: built.queryParts,
+      }),
     ];
-    if (!state.countOnly) return all;
+    if (!sent.countOnly) return all;
     // Count only (#272) sends $filter and nothing else, so advice about the
     // other clauses doesn't apply, and can't block Execute.
     return [
@@ -699,10 +753,11 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
           <code>@odata.count</code>: the number of rows matching $filter, up to 5,000 (500 for
           elastic tables). $select, $orderby, $expand, $top, $apply and the page size aren&apos;t
           sent. (Dataverse doesn&apos;t accept $filter on <code>/$count</code>.)
+          {sent.prefer.trackChanges ? " Change tracking isn't sent either." : null}
         </>,
         'count',
       ),
-      ...(state.apply.enabled
+      ...(sent.apply.enabled
         ? [
             adv.warn(
               'count-only-apply',
@@ -710,7 +765,7 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
               "$apply isn't sent with Count only",
               <>
                 The count is of the rows matching $filter
-                {state.apply.prefilter.rules.length > 0
+                {sent.apply.prefilter.rules.length > 0
                   ? "; the $apply filter() stage doesn't narrow it. Put those conditions in $filter"
                   : ''}
                 . Turn $apply off, or Count only off for the aggregate.
@@ -722,14 +777,16 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
     ];
     // eslint-disable-next-line react-hooks/exhaustive-deps -- related.pending / failed are new arrays every render, so keyed on their joined contents; liveTable re-runs it when the table's metadata lands
   }, [
-    state.countOnly,
-    state.table,
-    state.select,
-    state.filter,
-    state.orderby,
-    state.expand,
-    state.apply,
-    state.top,
+    sent.countOnly,
+    sent.table,
+    sent.select,
+    sent.filter,
+    sent.orderby,
+    sent.expand,
+    sent.apply,
+    sent.top,
+    sent.prefer.trackChanges,
+    built.queryParts,
     relatedPendingKey,
     relatedFailedKey,
     // The detectors and validateRequest read the table through findTable().
@@ -743,7 +800,7 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
 
   const disabledReason = !state.table
     ? 'Pick a target table first.'
-    : state.headers.some((h) => h.enabled && !h.name)
+    : sent.headers.some((h) => h.enabled && !h.name)
       ? 'Fix empty header name.'
       : (blockerReason ?? null);
 
@@ -1141,6 +1198,11 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
             spec={state.prefer}
             setSpec={(p) => set('prefer', p, 'prefer')}
             sendsPageSize
+            changeTracking={changeTrackingAvailability({
+              table: state.table,
+              tableMeta: tbl,
+              countOnly: state.countOnly,
+            })}
           />
         );
         break;
@@ -1157,7 +1219,7 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
   }
 
   // Count only asks for just the count-limit annotation, never a page size (#272).
-  const headersMap = composeHeaders(state);
+  const headersMap = composeHeaders(shown);
   const codeInputs = { method: 'GET', built, headers: headersMap };
 
   const rows = (result?.body as { value?: unknown[] } | null)?.value;
@@ -1194,8 +1256,13 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
           disabledReason={disabledReason}
           loading={loading}
           onExecute={onExecute}
+          // Run on both connections (#231): the same request, to a chosen connection.
+          runOnBoth={(t) =>
+            runtime.retrieveMultiple(sent, headerItemsToObject(sent.headers, null), t)
+          }
           advisories={advisories}
           onAdvisoryFocus={setActivePath}
+          variables={vars}
         />
       }
     >
@@ -1213,6 +1280,16 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
             requestUrl={runUrl}
             isLoadingMore={isLoadingMore}
             loading={loading}
+            changeTracking={
+              deltaLink
+                ? {
+                    deltaLink,
+                    onGetChanges: loading ? undefined : () => void getChanges(),
+                    gettingChanges,
+                    isDelta: isDeltaResult,
+                  }
+                : undefined
+            }
             onRefresh={onExecute}
             onLoadMore={pageError || throttledPause ? undefined : fetchOneMorePage}
             onRetrieveAll={retrieveAllPages}
@@ -1234,7 +1311,9 @@ export function RetrieveMultipleMode({ themeMode }: { themeMode: ThemeMode }) {
             // Same gate as Execute: nothing runs while a run is in flight
             // or the request has a blocker.
             onRunWithoutFilter={
-              filterActionsOn && !loading && !disabledReason ? runWithoutFilter : undefined
+              filterActionsOn && !loading && !disabledReason && !vars.unknown.length
+                ? runWithoutFilter
+                : undefined
             }
             notice={
               removedFilter && filterCount === 0 ? (

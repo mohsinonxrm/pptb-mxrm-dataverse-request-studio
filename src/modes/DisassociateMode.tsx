@@ -48,7 +48,7 @@ import { NavPropertyPicker } from '../editors/NavPropertyPicker';
 import { AssociateTargetsEditor, targetsTitle } from '../editors/AssociateTargetsEditor';
 import { AllOrNothingOption } from '../editors/AllOrNothingOption';
 import { TargetEditor } from '../editors/TargetEditor';
-import { HeadersEditor, defaultWriteHeaders, headerItemsToObject } from '../editors/HeadersEditor';
+import { HeadersEditor, headerItemsToObject } from '../editors/HeadersEditor';
 import { CodeView } from '../views/CodeView';
 import { ResultsView } from '../views/ResultsView';
 import { findTable } from '../metadata/metadata';
@@ -80,18 +80,15 @@ import { useLatestCallback } from '../primitives/useLatestCallback';
 import { invalidUrlPartReason } from '../primitives/urlParts';
 import { disabledReasonFromAdvisories, firstBlocker } from '../primitives/advisories';
 import { addRun, useRecentRuns } from '../state/runHistory';
+import { useResolvedState } from '../host/requestVariables';
+import { isRecordGuid } from '../primitives/guid';
+import { initialDisassociateState } from '../state/initialModeStates';
+import { useImportedRequest } from '../state/modeHandoff';
+import { importDisassociate } from '../engine/curlImport/applyImport';
 
 // Empty initial state — same pattern as MergeMode/AssociateMode. User picks
 // the table → source record → nav property → targets (if collection-valued).
-const initialState = (): DisassociateState => ({
-  table: '',
-  sourceId: null,
-  navProperty: null,
-  targetIds: [],
-  targetNames: {},
-  headers: defaultWriteHeaders(),
-  dirty: new Set(),
-});
+const initialState = initialDisassociateState;
 
 type RootClauseId = 'source' | 'nav' | 'target' | 'headers';
 
@@ -107,6 +104,11 @@ export function DisassociateMode({ themeMode }: { themeMode: ThemeMode }) {
   const type = findRequestType('disassociate');
   const draft = useModeDraft('disassociate', deserializeDisassociate, initialState);
   const [state, setState] = useState(draft.state);
+  // Variables (#227): `sent` has every {{name}} resolved, for validation and
+  // Execute; `shown` keeps secrets as written, for the URL bar, Code tab and
+  // run history. Drafts and saved requests keep `state`, placeholders and all.
+  const vars = useResolvedState(state);
+  const { sent, shown } = vars;
   // Live-metadata subscription so child editors re-render when columns/relationships land.
   // The live table is a memo dependency below: build*() reads metadata via
   // findTable(), which is empty until the fetch lands — keying on `state`
@@ -139,9 +141,9 @@ export function DisassociateMode({ themeMode }: { themeMode: ThemeMode }) {
   const [currentLookupError, setCurrentLookupError] = useState<string | null>(null);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const built = useMemo(() => buildDisassociate(state), [state, liveTable]);
+  const built = useMemo(() => buildDisassociate(shown), [shown, liveTable]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const requests = useMemo(() => buildDisassociateRequests(state), [state, liveTable]);
+  const requests = useMemo(() => buildDisassociateRequests(shown), [shown, liveTable]);
   const tbl = findTable(state.table);
   const nav = state.navProperty
     ? tbl?.navigationProperties.find((n) => n.name === state.navProperty)
@@ -153,6 +155,9 @@ export function DisassociateMode({ themeMode }: { themeMode: ThemeMode }) {
   const method: 'DELETE' | 'PATCH' = isSingle ? 'PATCH' : 'DELETE';
   // All or nothing (#224): the targets go as one change set, as Execute sends them.
   const changeSet = isCollection && relateAsChangeSet(state.allOrNothing, requests.length);
+  // The source id as sent: a {{name}} resolves to it (#227). Only a GUID is read.
+  const sourceId = sent.sourceId;
+  const sourceIsGuid = isRecordGuid(sourceId);
 
   // ── Live source-lookup fetch (single-valued only) ──
   //
@@ -163,7 +168,7 @@ export function DisassociateMode({ themeMode }: { themeMode: ThemeMode }) {
   useEffect(() => {
     let cancelled = false;
     setCurrentLookupError(null);
-    if (!isSingle || !state.sourceId || !tbl || !nav) {
+    if (!isSingle || !sourceIsGuid || !tbl || !nav) {
       setCurrentLookup(null);
       setCurrentLookupLoading(false);
       return;
@@ -186,7 +191,7 @@ export function DisassociateMode({ themeMode }: { themeMode: ThemeMode }) {
     // Project the lookup's raw value + formatted-value annotation. The
     // formatted-value gives us the related row's primary-name without a
     // second fetch.
-    const url = `/${tbl.entitySetName}(${state.sourceId})?$select=${col}`;
+    const url = `/${tbl.entitySetName}(${sourceId})?$select=${col}`;
     window.dataverseAPI
       .queryData(url)
       .then((res) => {
@@ -225,7 +230,7 @@ export function DisassociateMode({ themeMode }: { themeMode: ThemeMode }) {
     return () => {
       cancelled = true;
     };
-  }, [isSingle, state.sourceId, state.navProperty, tbl, nav]);
+  }, [isSingle, sourceIsGuid, sourceId, state.navProperty, tbl, nav]);
 
   const markDirty = (id: string) =>
     setState((s) => {
@@ -245,16 +250,16 @@ export function DisassociateMode({ themeMode }: { themeMode: ThemeMode }) {
   // Ids and names that go into the URL as-is (#221).
   const urlPartProblem = invalidUrlPartReason(
     [
-      ['Source record id', state.sourceId],
-      ...state.targetIds.map((id) => ['Target record id', id] as const),
+      ['Source record id', sent.sourceId],
+      ...sent.targetIds.map((id) => ['Target record id', id] as const),
     ],
-    [['Navigation property', state.navProperty]],
+    [['Navigation property', sent.navProperty]],
   );
   // Execute blockers, as advisories with a way to the fix (#294).
   const advisories = firstBlocker([
     { when: !tbl, id: 'disassoc-table', title: 'Pick a source table first.', focusNode: 'source' },
     {
-      when: !state.sourceId,
+      when: !sent.sourceId,
       id: 'disassoc-source',
       title: 'Pick a source record.',
       focusNode: 'source',
@@ -272,7 +277,13 @@ export function DisassociateMode({ themeMode }: { themeMode: ThemeMode }) {
       focusNode: 'target',
     },
     {
-      when: isSingle && currentLookup === null && !currentLookupLoading && !currentLookupError,
+      // Not read for an id that isn't a GUID: the id's own blocker says why.
+      when:
+        isSingle &&
+        sourceIsGuid &&
+        currentLookup === null &&
+        !currentLookupLoading &&
+        !currentLookupError,
       id: 'disassoc-lookup-empty',
       title: "Source's lookup is already empty — nothing to disassociate.",
       focusNode: 'target',
@@ -284,7 +295,7 @@ export function DisassociateMode({ themeMode }: { themeMode: ThemeMode }) {
       focusNode: 'target',
     },
     {
-      when: state.headers.some((h) => h.enabled && !h.name),
+      when: sent.headers.some((h) => h.enabled && !h.name),
       id: 'disassoc-header-name',
       title: 'Fix empty header name.',
       focusNode: 'headers',
@@ -304,7 +315,7 @@ export function DisassociateMode({ themeMode }: { themeMode: ThemeMode }) {
 
   const onExecute = async () => {
     setLoading(true);
-    const res = await runtime.disassociate(state, headerItemsToObject(state.headers, null));
+    const res = await runtime.disassociate(sent, headerItemsToObject(sent.headers, null));
     setResult(res);
     setLoading(false);
     setTab('results');
@@ -335,8 +346,19 @@ export function DisassociateMode({ themeMode }: { themeMode: ThemeMode }) {
     setLastSavedHash(hashState(saved.state));
   };
 
+  // An imported request (cURL or a collection, #230 follow-up) opens here.
+  // Like a recent run, it isn't a saved entry, so the save baseline stays.
+  useImportedRequest('disassociate', (request) => {
+    if (request.modeId !== 'disassociate') return;
+    setState(importDisassociate(initialState(), request));
+    setResult(null);
+    setSourceName('');
+    setTab('builder');
+    setActivePath('source');
+  });
+
   const onLoadSaved = (entry: SavedRequest) => {
-    if (entry.modeId !== 'disassociate') return;
+    if (entry.modeId !== 'disassociate') return false;
     const snap = entry.state as SerializedDisassociateState;
     if (entities.length > 0 && !entities.some((e) => e.logicalName === snap.table)) {
       notify(
@@ -344,7 +366,7 @@ export function DisassociateMode({ themeMode }: { themeMode: ThemeMode }) {
           `isn't available in this environment. The solution may have been ` +
           `removed or you may be connected to a different org.`,
       );
-      return;
+      return false;
     }
     setState(deserializeDisassociate(snap));
     setLastSavedId(entry.id);
@@ -548,7 +570,7 @@ export function DisassociateMode({ themeMode }: { themeMode: ThemeMode }) {
   }
 
   // Single-valued: the PATCH carries If-Match: *, as DRS sends it (#254).
-  const headersMap = relateRequestHeaders(method, headerItemsToObject(state.headers, null));
+  const headersMap = relateRequestHeaders(method, headerItemsToObject(shown.headers, null));
   // First request drives the URL bar + Code-tab "primary" snippet; the
   // multiRequests payload carries the rest for the collection-valued
   // multi-target case (one DELETE per target).
@@ -614,6 +636,7 @@ export function DisassociateMode({ themeMode }: { themeMode: ThemeMode }) {
           onExecute={onExecute}
           advisories={advisories}
           onAdvisoryFocus={setActivePath}
+          variables={vars}
         />
       }
     >
@@ -632,7 +655,8 @@ export function DisassociateMode({ themeMode }: { themeMode: ThemeMode }) {
             writeContext={{
               operation: 'disassociate',
               table: state.table,
-              recordId: state.sourceId,
+              // The record that was unlinked, not its {{name}} (#227).
+              recordId: sent.sourceId,
               recordName: sourceName || null,
               navProperty: state.navProperty ?? undefined,
               targetCount: writeCtxTargetCount,

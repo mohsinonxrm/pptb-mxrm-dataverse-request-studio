@@ -105,6 +105,7 @@ import { usePublishSaveContext } from '../state/SaveContext';
 import { useLatestCallback } from '../primitives/useLatestCallback';
 import { invalidUrlPartReason } from '../primitives/urlParts';
 import { addRun, useRecentRuns } from '../state/runHistory';
+import { useResolvedState } from '../host/requestVariables';
 
 // Default cap = Organization.MaxUploadFileSize default per doc (5 MB).
 const DEFAULT_MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
@@ -143,6 +144,11 @@ export function ManageAttachmentMode({ themeMode }: { themeMode: ThemeMode }) {
   const type = findRequestType('manage-attachment');
   const draft = useModeDraft('manage-attachment', deserializeManageAttachment, initialState);
   const [state, setState] = useState(draft.state);
+  // Variables (#227): `sent` has every {{name}} resolved, for validation and
+  // Execute; `shown` keeps secrets as written, for the URL bar, Code tab and
+  // run history. Drafts and saved requests keep `state`, placeholders and all.
+  const vars = useResolvedState(state);
+  const { sent, shown } = vars;
   // Open on the parent reference until one is set, where the first step is (#297).
   const [activePath, setActivePath] = useState<string>(
     state.parentActivityId || state.recordId ? 'pipeline' : 'parent',
@@ -153,8 +159,8 @@ export function ManageAttachmentMode({ themeMode }: { themeMode: ThemeMode }) {
   // Kept across reloads, per environment (#226).
   const [recents, setRecents] = useRecentRuns('manage-attachment');
 
-  const built = useMemo(() => buildManageAttachment(state), [state]);
-  const pipeline = useMemo(() => manageAttachmentPipeline(state), [state]);
+  const built = useMemo(() => buildManageAttachment(shown), [shown]);
+  const pipeline = useMemo(() => manageAttachmentPipeline(shown), [shown]);
   const info = ATTACHMENT_TARGET_INFO[state.target];
 
   const markDirty = (id: string) =>
@@ -176,43 +182,42 @@ export function ManageAttachmentMode({ themeMode }: { themeMode: ThemeMode }) {
 
   // Ids and names that go into the URL as-is (#221).
   const urlPartProblem = invalidUrlPartReason([
-    ['Record id', state.recordId],
-    ['Parent activity id', state.parentActivityId],
+    ['Record id', sent.recordId],
+    ['Parent activity id', sent.parentActivityId],
   ]);
   // Execute blockers, as advisories with a way to the fix (#294).
   const blockers = firstBlocker([
     {
-      when:
-        state.operation === 'upload' && state.target === 'attachment' && !state.parentActivityId,
+      when: sent.operation === 'upload' && sent.target === 'attachment' && !sent.parentActivityId,
       id: 'attach-parent',
       title: 'Pick the parent email activity for the attachment.',
       focusNode: 'parent',
     },
     {
-      when: state.operation === 'upload' && state.target === 'annotation' && !state.recordId,
+      when: sent.operation === 'upload' && sent.target === 'annotation' && !sent.recordId,
       id: 'attach-annotation-id',
       title: 'Provide a caller-generated annotationid (Annotations require an explicit GUID).',
       // The ids are typed in the Parent pane; Target only picks attachment or annotation.
       focusNode: 'parent',
     },
     {
-      when: state.operation !== 'upload' && !state.recordId,
+      when: sent.operation !== 'upload' && !sent.recordId,
       id: 'attach-record',
       title: `Pick the existing ${state.target} record.`,
       focusNode: 'parent',
     },
     {
       when:
-        state.operation === 'upload' &&
-        state.source.kind === 'file' &&
-        !state.bodyBase64 &&
-        !state.fileName,
+        sent.operation === 'upload' &&
+        sent.source.kind === 'file' &&
+        !sent.bodyBase64 &&
+        !sent.fileName,
       id: 'attach-upload-source',
       title: 'Choose a file to upload.',
       focusNode: 'source',
     },
     {
-      when: state.headers.some((h) => h.enabled && !h.name),
+      when: sent.headers.some((h) => h.enabled && !h.name),
       id: 'attach-header-name',
       title: 'Fix empty header name.',
       focusNode: 'headers',
@@ -228,7 +233,7 @@ export function ManageAttachmentMode({ themeMode }: { themeMode: ThemeMode }) {
 
   const onExecute = async () => {
     setLoading(true);
-    const res = await runtime.manageAttachment(state);
+    const res = await runtime.manageAttachment(sent);
     setResult(res);
     setLoading(false);
     setTab('results');
@@ -260,7 +265,7 @@ export function ManageAttachmentMode({ themeMode }: { themeMode: ThemeMode }) {
     setLastSavedHash(hashState(saved.state));
   };
   const onLoadSaved = (entry: SavedRequest) => {
-    if (entry.modeId !== 'manage-attachment') return;
+    if (entry.modeId !== 'manage-attachment') return false;
     const snap = entry.state as SerializedManageAttachmentState;
     // We don't gate by entity availability — both 'activitymimeattachment' and
     // 'annotation' are system tables present in every Dataverse environment.
@@ -583,7 +588,7 @@ export function ManageAttachmentMode({ themeMode }: { themeMode: ThemeMode }) {
       break;
   }
 
-  const headersMap = headerItemsToObject(state.headers, null);
+  const headersMap = headerItemsToObject(shown.headers, null);
   const codeInputs = {
     method: firstStepMethod,
     built,
@@ -631,6 +636,7 @@ export function ManageAttachmentMode({ themeMode }: { themeMode: ThemeMode }) {
           onExecute={onExecute}
           advisories={[...blockers, ...advisories]}
           onAdvisoryFocus={setActivePath}
+          variables={vars}
         />
       }
     >
@@ -645,7 +651,7 @@ export function ManageAttachmentMode({ themeMode }: { themeMode: ThemeMode }) {
             writeContext={{
               operation: 'manage-attachment',
               table: info.entityLogical,
-              recordId: state.recordId,
+              recordId: shown.recordId,
               recordName: state.fileName || null,
               fileOperation: state.operation,
               columnName: info.bodyColumn,

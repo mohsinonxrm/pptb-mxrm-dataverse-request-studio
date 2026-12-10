@@ -108,6 +108,7 @@ import { useLatestCallback } from '../primitives/useLatestCallback';
 import { invalidUrlPartReason } from '../primitives/urlParts';
 import { recordStatus } from '../primitives/clauseStatus';
 import { addRun, useRecentRuns } from '../state/runHistory';
+import { useResolvedState } from '../host/requestVariables';
 import { recordInitials } from '../primitives/recordInitials';
 
 const initialState = (): ManageImageState => ({
@@ -141,6 +142,11 @@ export function ManageImageMode({ themeMode }: { themeMode: ThemeMode }) {
   const type = findRequestType('manage-image');
   const draft = useModeDraft('manage-image', deserializeManageImage, initialState);
   const [state, setState] = useState(draft.state);
+  // Variables (#227): `sent` has every {{name}} resolved, for validation and
+  // Execute; `shown` keeps secrets as written, for the URL bar, Code tab and
+  // run history. Drafts and saved requests keep `state`, placeholders and all.
+  const vars = useResolvedState(state);
+  const { sent, shown } = vars;
   // The chosen image's preview: an object URL for the File, never its bytes
   // in state (#222). Up to MAX_PREVIEW_BYTES; revoked when replaced and on
   // unmount.
@@ -170,6 +176,12 @@ export function ManageImageMode({ themeMode }: { themeMode: ThemeMode }) {
   // alone left the URL / Code tab blank after picking a table (#78).
   const { table: liveTable } = useLiveTable(state.table || null);
   const [activePath, setActivePath] = useState<string>('preview');
+  // The preview's Step 1 leads to Target with the table list open (#429);
+  // forgotten once the user leaves Target, so coming back shows its own card.
+  const [openTableList, setOpenTableList] = useState(false);
+  useEffect(() => {
+    if (activePath !== 'target') setOpenTableList(false);
+  }, [activePath]);
   const [tab, setTab] = useState<MainTab>('builder');
   const [result, setResult] = useState<ExecResult | null>(null);
   const [loading, setLoading] = useState(false);
@@ -177,9 +189,9 @@ export function ManageImageMode({ themeMode }: { themeMode: ThemeMode }) {
   const [recents, setRecents] = useRecentRuns('manage-image');
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const built = useMemo(() => buildManageImage(state), [state, liveTable]);
+  const built = useMemo(() => buildManageImage(shown), [shown, liveTable]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const pipeline = useMemo(() => manageImagePipeline(state), [state, liveTable]);
+  const pipeline = useMemo(() => manageImagePipeline(shown), [shown, liveTable]);
   const tbl = findTable(state.table);
   const imageCol = useMemo(
     () =>
@@ -209,41 +221,41 @@ export function ManageImageMode({ themeMode }: { themeMode: ThemeMode }) {
 
   // Ids and names that go into the URL as-is (#221).
   const urlPartProblem = invalidUrlPartReason(
-    [['Record id', state.recordId]],
-    [['Image column', state.imageColumn]],
+    [['Record id', sent.recordId]],
+    [['Image column', sent.imageColumn]],
   );
   // Execute blockers, as advisories with a way to the fix (#294).
   const blockers = firstBlocker([
     { when: !tbl, id: 'image-table', title: 'Pick a target table first.', focusNode: 'target' },
     {
-      when: !state.recordId,
+      when: !sent.recordId,
       id: 'image-record',
       title: 'Pick a source record.',
       focusNode: 'target',
     },
     {
-      when: !state.imageColumn,
+      when: !sent.imageColumn,
       id: 'image-column',
       title: 'Pick an image column.',
       focusNode: 'column',
     },
     {
-      when: state.operation === 'upload' && state.source.kind === 'file' && !state.fileName,
+      when: sent.operation === 'upload' && sent.source.kind === 'file' && !sent.fileName,
       id: 'image-upload-source',
       title: 'Pick an image file.',
       focusNode: 'source',
     },
     {
       when:
-        state.operation === 'download' &&
-        state.downloadSize === 'full' &&
+        sent.operation === 'download' &&
+        sent.downloadSize === 'full' &&
         !imageCol?.canStoreFullImage,
       id: 'image-full-size',
       title: `${state.imageColumn} doesn't store full-size images (canStoreFullImage = false).`,
       focusNode: 'options',
     },
     {
-      when: state.headers.some((h) => h.enabled && !h.name),
+      when: sent.headers.some((h) => h.enabled && !h.name),
       id: 'image-header-name',
       title: 'Fix empty header name.',
       focusNode: 'headers',
@@ -262,7 +274,7 @@ export function ManageImageMode({ themeMode }: { themeMode: ThemeMode }) {
 
   const onExecute = async () => {
     setLoading(true);
-    const res = await runtime.manageImage(state);
+    const res = await runtime.manageImage(sent);
     setResult(res);
     setLoading(false);
     setTab('results');
@@ -295,14 +307,14 @@ export function ManageImageMode({ themeMode }: { themeMode: ThemeMode }) {
     setLastSavedHash(hashState(saved.state));
   };
   const onLoadSaved = (entry: SavedRequest) => {
-    if (entry.modeId !== 'manage-image') return;
+    if (entry.modeId !== 'manage-image') return false;
     const snap = entry.state as SerializedManageImageState;
     if (entities.length > 0 && snap.table && !entities.some((e) => e.logicalName === snap.table)) {
       notify(
         `Can't load "${entry.name}": entity \`${snap.table}\` ` +
           `isn't available in this environment.`,
       );
-      return;
+      return false;
     }
     setState(deserializeManageImage(snap));
     // The loaded request has no file bytes; drop the last file's preview.
@@ -426,7 +438,7 @@ export function ManageImageMode({ themeMode }: { themeMode: ThemeMode }) {
           iconFilled: Table20Filled,
           label: state.recordId ? `${tbl?.displayName ?? ''} (selected)` : 'Pick a record',
           // The one badge rule (#296, #417), as the drawer's blockers say it.
-          status: recordStatus(state.recordId, !!tbl),
+          status: recordStatus(sent.recordId, !!tbl),
           badgeAppearance: 'ghost' as const,
           dirty: state.dirty.has('target'),
         },
@@ -596,6 +608,7 @@ export function ManageImageMode({ themeMode }: { themeMode: ThemeMode }) {
           }}
           group="binary"
           sub="Pick the entity + record that holds the image column."
+          openTableList={openTableList}
         />
       );
       break;
@@ -648,9 +661,16 @@ export function ManageImageMode({ themeMode }: { themeMode: ThemeMode }) {
             sub="The record's image, and what this request does to it."
             group="binary"
           />
-          {/* Opens here (#224); until a table is picked, Step 1 leads to Target (#297). */}
+          {/* Opens here (#224); until a table is picked, Step 1 leads to Target
+              (#297) with the table list open, so it isn't asked twice (#429). */}
           {!state.table && (
-            <FirstStep step="Choose a table" onStart={() => setActivePath('target')} />
+            <FirstStep
+              step="Choose a table"
+              onStart={() => {
+                setOpenTableList(true);
+                setActivePath('target');
+              }}
+            />
           )}
           <OperationBanner state={state} imageCol={imageCol} />
           <PreviewCard
@@ -709,7 +729,7 @@ export function ManageImageMode({ themeMode }: { themeMode: ThemeMode }) {
       break;
   }
 
-  const headersMap = headerItemsToObject(state.headers, null);
+  const headersMap = headerItemsToObject(shown.headers, null);
   const codeInputs = {
     method: firstStepMethod,
     built,
@@ -757,6 +777,7 @@ export function ManageImageMode({ themeMode }: { themeMode: ThemeMode }) {
           onExecute={onExecute}
           advisories={[...blockers, ...advisories]}
           onAdvisoryFocus={setActivePath}
+          variables={vars}
         />
       }
     >
@@ -771,7 +792,7 @@ export function ManageImageMode({ themeMode }: { themeMode: ThemeMode }) {
             writeContext={{
               operation: 'manage-image',
               table: state.table,
-              recordId: state.recordId,
+              recordId: shown.recordId,
               recordName: recordName || null,
               fileOperation: state.operation,
               columnName: state.imageColumn ?? undefined,

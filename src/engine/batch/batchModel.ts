@@ -285,6 +285,11 @@ export function itemToWire(
     headers[name] = h.value;
   }
 
+  // The path goes into the request line as is: a line break (from a
+  // variable's value, #227) would start another request in the batch.
+  // eslint-disable-next-line no-control-regex
+  if (/[\x00-\x1f\x7f]/.test(path)) err('The request URL has a line break or control character.');
+
   if (problems.some((p) => p.severity === 'error')) return { wire: null, problems };
   return { wire: { method, path, headers, body }, problems };
 }

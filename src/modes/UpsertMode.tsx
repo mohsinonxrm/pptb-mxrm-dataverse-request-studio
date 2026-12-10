@@ -31,24 +31,29 @@ import {
   ShieldLock20Regular,
   ShieldLock20Filled,
   Warning20Filled,
+  BranchCompare20Regular,
+  BranchCompare20Filled,
 } from '@fluentui/react-icons';
 import { Sidebar } from '../shell/Sidebar';
 import { MainTabs, type MainTab } from '../shell/MainTabs';
 import { UrlBar } from '../shell/UrlBar';
 import { ModeShell } from '../shell/ModeShell';
 import { notify } from '../shell/dialogs';
+import { getSession } from '../host/pptbBridge';
 import { TargetEditor } from '../editors/TargetEditor';
 import { SelectEditor } from '../editors/SelectEditor';
 import { FieldSetEditor } from '../editors/FieldSetEditor';
 import { AlternateKeyEditor } from '../editors/AlternateKeyEditor';
-import { PreferEditor, emptyPrefer, preferToHeaderString } from '../editors/PreferEditor';
-import { HeadersEditor, defaultWriteHeaders, headerItemsToObject } from '../editors/HeadersEditor';
+import { PreferEditor, preferToHeaderString } from '../editors/PreferEditor';
+import { HeadersEditor, headerItemsToObject } from '../editors/HeadersEditor';
 import { BypassEditor, summarize as summarizeBypass } from '../editors/BypassEditor';
 import { detectBypassAdvisories } from '../engine/bypassAdvisories';
 import { disabledReasonFromAdvisories, type Advisory } from '../primitives/advisories';
 import { PreconditionEditor, etagProblem } from '../editors/PreconditionEditor';
 import { CodeView } from '../views/CodeView';
 import { ResultsView } from '../views/ResultsView';
+import { BeforeAfterPane } from '../editors/BeforeAfterPane';
+import { BeforeAfter, type BeforeAfterRun } from '../shell/compare/BeforeAfter';
 import { writeResultName } from '../views/results/writeResultName';
 import { findTable } from '../metadata/metadata';
 import { findRequestType } from '../registry/requestTypes';
@@ -59,7 +64,7 @@ import {
   buildUpsertBody,
 } from '../engine/urlBuilder';
 import { runtime, type ExecResult } from '../engine/runtime';
-import { defaultBypassOptions, type UpsertState, type CreateFieldValue } from '../state/writeState';
+import { type UpsertState, type CreateFieldValue } from '../state/writeState';
 import type { RecentRun } from '../state/readState';
 import type { ThemeMode } from '../theme/theme';
 import { useLiveTable } from '../host/useLiveMetadata';
@@ -79,27 +84,15 @@ import { missingRequiredColumns, rawBodyBlocker } from '../engine/fieldBody';
 import { isRecordGuid } from '../primitives/guid';
 import { addRun, useRecentRuns } from '../state/runHistory';
 import { useImportedRequest } from '../state/modeHandoff';
+import { useResolvedState } from '../host/requestVariables';
 import { importUpsert } from '../engine/curlImport/applyImport';
 import { composeHeaderItems } from '../engine/requestHeaders';
+import { initialUpsertState } from '../state/initialModeStates';
 
 // Empty initial state — user picks the table first, which then re-seeds
 // the key shape (GUID by default; switches to first alternate key once
 // the entity is known to have any). No mock fieldValues or returnSelect.
-const initialState = (): UpsertState => ({
-  table: '',
-  key: { kind: 'guid', recordId: null },
-  fieldValues: {},
-  nullFields: [],
-  rawBody: null,
-  prefer: { ...emptyPrefer(), formattedValues: true, returnRepresentation: true },
-  headers: defaultWriteHeaders(),
-  returnSelect: [],
-  // 'none' = full upsert (create or update — server decides based on
-  // whether the row already exists at the addressed key).
-  concurrency: { kind: 'none' },
-  bypass: defaultBypassOptions(),
-  dirty: new Set(),
-});
+const initialState = initialUpsertState;
 
 // GUID validator — matches the Update / Delete approach.
 const isValidGuid = isRecordGuid;
@@ -112,12 +105,18 @@ type RootClauseId =
   | 'prefer'
   | 'returnselect'
   | 'headers'
-  | 'bypass';
+  | 'bypass'
+  | 'beforeafter';
 
 export function UpsertMode({ themeMode }: { themeMode: ThemeMode }) {
   const type = findRequestType('upsert');
   const draft = useModeDraft('upsert', deserializeUpsert, initialState);
   const [state, setState] = useState(draft.state);
+  // Variables (#227): `sent` has every {{name}} resolved, for validation and
+  // Execute; `shown` keeps secrets as written, for the URL bar, Code tab and
+  // run history. Drafts and saved requests keep `state`, placeholders and all.
+  const vars = useResolvedState(state);
+  const { sent, shown } = vars;
   // Live-metadata subscription so child editors re-render when columns/relationships land.
   // The live table is a memo dependency below: build*() reads metadata via
   // findTable(), which is empty until the fetch lands — keying on `state`
@@ -129,6 +128,8 @@ export function UpsertMode({ themeMode }: { themeMode: ThemeMode }) {
   const [activePath, setActivePath] = useState<string>('target');
   const [tab, setTab] = useState<MainTab>('builder');
   const [result, setResult] = useState<ExecResult | null>(null);
+  // Before and after (#231): this run's reads, when switched on.
+  const [beforeAfter, setBeforeAfter] = useState<BeforeAfterRun | null>(null);
   // Whether the request that produced `result` asked for return=representation.
   const [sentReturnRep, setSentReturnRep] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -140,9 +141,11 @@ export function UpsertMode({ themeMode }: { themeMode: ThemeMode }) {
   const [lastSavedHash, setLastSavedHash] = useState<string | null>(draft.lastSavedHash);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const built = useMemo(() => buildUpsert(state), [state, liveTable]);
+  const built = useMemo(() => buildUpsert(shown), [shown, liveTable]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const body = useMemo(() => buildUpsertBody(state), [state, liveTable]);
+  const body = useMemo(() => buildUpsertBody(shown), [shown, liveTable]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
+  const sentBody = useMemo(() => buildUpsertBody(sent), [sent, liveTable]);
   const tbl = findTable(state.table);
 
   const markDirty = (id: string) =>
@@ -156,8 +159,9 @@ export function UpsertMode({ themeMode }: { themeMode: ThemeMode }) {
     if (dirtyId) markDirty(dirtyId);
   };
 
+  // Checked on the resolved request (#227): that's what Execute sends.
   const keyOk = (() => {
-    const k = state.key;
+    const k = sent.key;
     if (k.kind === 'guid') return !!k.recordId;
     const def = tbl?.alternateKeys?.find((d) => d.name === k.keyName);
     if (!def) return false;
@@ -166,7 +170,7 @@ export function UpsertMode({ themeMode }: { themeMode: ThemeMode }) {
 
   // JSON mode: the typed body is what's sent, so count its keys.
   const fieldCount =
-    state.rawBody != null ? Object.keys(body).length : Object.keys(state.fieldValues).length;
+    sent.rawBody != null ? Object.keys(sentBody).length : Object.keys(sent.fieldValues).length;
 
   // Required-field guard — conditional on disposition mode.
   //
@@ -184,47 +188,78 @@ export function UpsertMode({ themeMode }: { themeMode: ThemeMode }) {
   // field-set editor, run on what will be sent in either body mode (#124).
   const missingRequired = useMemo(() => {
     if (!tbl) return [] as string[];
-    if (state.concurrency.kind !== 'create-only') return [];
+    if (sent.concurrency.kind !== 'create-only') return [];
     return missingRequiredColumns(
       tbl,
       tbl.columns,
-      state.rawBody,
-      state.fieldValues,
-      state.nullFields,
+      sent.rawBody,
+      sent.fieldValues,
+      sent.nullFields,
     ).map((c) => c.logicalName);
-  }, [tbl, state.concurrency.kind, state.rawBody, state.fieldValues, state.nullFields]);
+  }, [tbl, sent.concurrency.kind, sent.rawBody, sent.fieldValues, sent.nullFields]);
 
-  const jsonBlocker = rawBodyBlocker(state.rawBody);
+  const jsonBlocker = rawBodyBlocker(sent.rawBody);
 
   const disabledReason = !tbl
     ? 'Pick a target table first.'
     : !keyOk
-      ? state.key.kind === 'guid'
+      ? sent.key.kind === 'guid'
         ? 'Pick a record (or switch to alternate key).'
         : 'Fill in every alternate-key column.'
-      : state.key.kind === 'guid' && state.key.recordId && !isValidGuid(state.key.recordId)
+      : sent.key.kind === 'guid' && sent.key.recordId && !isValidGuid(sent.key.recordId)
         ? 'Record id is not a valid GUID.'
         : jsonBlocker
           ? jsonBlocker
           : missingRequired.length > 0
             ? `${missingRequired.length} required field${missingRequired.length === 1 ? '' : 's'} unset for create-only: ${missingRequired.slice(0, 3).join(', ')}${missingRequired.length > 3 ? '…' : ''}`
-            : Object.keys(body).length === 0
+            : Object.keys(sentBody).length === 0
               ? 'Body is empty — set at least one field.'
-              : state.concurrency.kind === 'etag' && etagProblem(state.concurrency.etag)
-                ? etagProblem(state.concurrency.etag)
-                : state.headers.some((h) => h.enabled && !h.name)
+              : sent.concurrency.kind === 'etag' && etagProblem(sent.concurrency.etag)
+                ? etagProblem(sent.concurrency.etag)
+                : sent.headers.some((h) => h.enabled && !h.name)
                   ? 'Fix empty header name.'
                   : null;
 
   const onExecute = async () => {
     setLoading(true);
-    const res = await runtime.upsert(state, headerItemsToObject(effectiveHeaders, null));
+    // Before and after (#231): the whole row, by its GUID or alternate key,
+    // read around the upsert. No row before is an upsert that creates it.
+    // Built from `sent`: the URL bar's `built` keeps a secret {{variable}} as
+    // written, which would read a row that isn't the one written.
+    const rowPath = sent.beforeAfter
+      ? buildUpsert(sent).relativeNoBase.split('?')[0] || null
+      : null;
+    const confirmedEnv = getSession().environmentUrl;
+    setBeforeAfter(rowPath ? { before: null, after: null } : null);
+    const before = rowPath ? await runtime.readRow(rowPath) : null;
+    // The read takes time: send only to the environment the user confirmed
+    // (the URL bar checked it just before calling this).
+    if (rowPath && getSession().environmentUrl !== confirmedEnv) {
+      setBeforeAfter(null);
+      setLoading(false);
+      notify(
+        'The connection changed while the row was being read. Send again to confirm the new target.',
+        { title: 'Not sent' },
+      );
+      return;
+    }
+    const res = await runtime.upsert(sent, headerItemsToObject(composeHeaderItems(sent), null));
     setResult(res);
     setSentReturnRep(state.prefer.returnRepresentation);
-    setLoading(false);
+    // The outcome shows now; the after read fills in under it.
     setTab('results');
+    if (rowPath && before) {
+      setBeforeAfter({
+        before,
+        after: null,
+        ...(res.ok ? {} : { skipped: 'The upsert failed, so the row wasn’t read again.' }),
+      });
+      if (res.ok) setBeforeAfter({ before, after: await runtime.readRow(rowPath) });
+    }
+    setLoading(false);
     setRecents(
       addRun({
+        body: res.body,
         snapshot: currentSerialized,
         modeId: 'upsert',
         url: built.relativeUrl,
@@ -238,48 +273,29 @@ export function UpsertMode({ themeMode }: { themeMode: ThemeMode }) {
   };
 
   // ── Compose effective headers ──
-  const effectiveHeaders = useMemo(() => composeHeaderItems(state), [state]);
+  const effectiveHeaders = useMemo(() => composeHeaderItems(shown), [shown]);
 
-  // ── Advisories — bypass + GUID + alt-key host limitation ──
+  // ── Advisories — bypass + GUID + alternate-key values ──
+  // Upsert by alternate key runs: Execute sends it as a one-part $batch (#225).
   const advisories = useMemo<Advisory[]>(() => {
     const out: Advisory[] = [...detectBypassAdvisories(state.bypass, 'bypass')];
 
-    if (state.key.kind === 'guid' && state.key.recordId && !isValidGuid(state.key.recordId)) {
+    // Checked on the resolved key (#227); a secret id stays {{name}} in the text.
+    const sentKey = sent.key;
+    if (sentKey.kind === 'guid' && sentKey.recordId && !isValidGuid(sentKey.recordId)) {
+      const shownId = shown.key.kind === 'guid' ? shown.key.recordId : sentKey.recordId;
       out.push({
         id: 'ups-bad-guid',
         severity: 'error',
         source: 'validation',
         focusNode: 'key',
         title: 'Invalid record id',
-        body: `"${state.key.recordId}" isn't a valid GUID. The upsert will fail at the wire.`,
+        body: `"${shownId}" isn't a valid GUID. The upsert will fail at the wire.`,
       });
     }
 
-    if (state.key.kind === 'alternate') {
-      // Same family as Delete single-property and Update PUT — the host's
-      // dataverseAPI doesn't expose a raw-request hook. DRS authors the
-      // correct URL; user copies it out for external execution.
-      out.push({
-        id: 'ups-altkey-unsupported',
-        severity: 'error',
-        source: 'validation',
-        focusNode: 'key',
-        title: "Alternate-key Upsert isn't supported by the PPTB host",
-        body: (
-          <>
-            DRS authors the correct request{' '}
-            <code>
-              PATCH /{tbl?.entitySetName ?? '&lt;set&gt;'}(&lt;keyCol&gt;=&apos;value&apos;)
-            </code>
-            , but PPTB&apos;s <code>dataverseAPI.update</code> only accepts GUID addressing —
-            there&apos;s no raw-request hook for property-keyed URLs. Copy the URL + body from the
-            Code tab and run it from Postman / curl / the JS SDK / Power Automate. Or switch the Key
-            pane to <strong>By GUID</strong> if you know the record&apos;s primary key.
-          </>
-        ),
-      });
-
-      const key = state.key;
+    if (sentKey.kind === 'alternate') {
+      const key = sentKey;
       const def = tbl?.alternateKeys?.find((d) => d.name === key.keyName);
       const reserved = def ? altKeyReservedCharColumns(state.table, def, key.keyValues) : [];
       const unknownType = def ? altKeyUnknownTypeColumns(state.table, def) : [];
@@ -332,7 +348,7 @@ export function UpsertMode({ themeMode }: { themeMode: ThemeMode }) {
     }
 
     return out;
-  }, [state.bypass, state.key, state.table, tbl]);
+  }, [state.bypass, sent.key, shown.key, state.table, tbl]);
   const bypassBlocker = disabledReasonFromAdvisories(advisories);
 
   // ── Save / Load ──
@@ -347,7 +363,7 @@ export function UpsertMode({ themeMode }: { themeMode: ThemeMode }) {
   };
 
   const onLoadSaved = (entry: SavedRequest) => {
-    if (entry.modeId !== 'upsert') return;
+    if (entry.modeId !== 'upsert') return false;
     const snap = entry.state as SerializedUpsertState;
     if (entities.length > 0 && !entities.some((e) => e.logicalName === snap.table)) {
       notify(
@@ -355,7 +371,7 @@ export function UpsertMode({ themeMode }: { themeMode: ThemeMode }) {
           `isn't available in this environment. The solution may have been ` +
           `removed or you may be connected to a different org.`,
       );
-      return;
+      return false;
     }
     setState(deserializeUpsert(snap));
     setLastSavedId(entry.id);
@@ -522,6 +538,22 @@ export function UpsertMode({ themeMode }: { themeMode: ThemeMode }) {
       ],
     },
     {
+      id: 'beforeafter',
+      label: 'Compare',
+      meta: state.beforeAfter ? 'before and after' : 'off',
+      items: [
+        {
+          id: 'beforeafter',
+          icon: BranchCompare20Regular,
+          iconFilled: BranchCompare20Filled,
+          label: 'Before and after',
+          badge: state.beforeAfter ? 'on' : null,
+          badgeAppearance: 'ghost' as const,
+          dirty: state.dirty.has('beforeafter'),
+        },
+      ],
+    },
+    {
       id: 'headers',
       label: 'Headers',
       meta: `${state.headers.filter((h) => h.enabled).length} active`,
@@ -644,6 +676,8 @@ export function UpsertMode({ themeMode }: { themeMode: ThemeMode }) {
           spec={state.prefer}
           setSpec={(p) => set('prefer', p, 'prefer')}
           group="write"
+          // By alternate key, Execute sends this Prefer (#225).
+          sentWithRequest={state.key.kind === 'alternate'}
         />
       );
       break;
@@ -653,6 +687,16 @@ export function UpsertMode({ themeMode }: { themeMode: ThemeMode }) {
           table={state.table}
           selectedIds={state.returnSelect}
           setSelectedIds={(ids) => set('returnSelect', ids, 'returnselect')}
+          group="write"
+        />
+      );
+      break;
+    case 'beforeafter':
+      pane = (
+        <BeforeAfterPane
+          checked={!!state.beforeAfter}
+          // Off is no field at all, so a save made before it existed stays clean.
+          onChange={(on) => set('beforeAfter', on || undefined, 'beforeafter')}
           group="write"
         />
       );
@@ -719,6 +763,7 @@ export function UpsertMode({ themeMode }: { themeMode: ThemeMode }) {
           onExecute={onExecute}
           advisories={advisories}
           onAdvisoryFocus={setActivePath}
+          variables={vars}
         />
       }
     >
@@ -734,12 +779,16 @@ export function UpsertMode({ themeMode }: { themeMode: ThemeMode }) {
               operation: 'upsert',
               table: state.table,
               // GUID mode → known id. Alt-key mode → unknown until the
-              // response comes back (and even then PPTB blocks alt-key
-              // via the advisory, so this path rarely fires in practice).
-              recordId: state.key.kind === 'guid' ? state.key.recordId : null,
-              recordName: writeResultName(tbl?.primaryName, result?.body, state.fieldValues),
+              // response comes back: the card reads it from the returned
+              // row (return=representation) when there is one.
+              recordId: sent.key.kind === 'guid' ? sent.key.recordId : null,
+              recordName: writeResultName(tbl?.primaryName, result?.body, shown.fieldValues),
               returnRepresentation: sentReturnRep,
             }}
+            afterWriteCard={beforeAfter && <BeforeAfter run={beforeAfter} />}
+            // An alternate-key upsert's response carries the row's ETag
+            // (#225): offer it as the next Send's If-Match.
+            onUseEtag={(etag) => set('concurrency', { kind: 'etag', etag }, 'precondition')}
           />
         )}
       </MainTabs>

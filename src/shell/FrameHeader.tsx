@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
+import { findRequestType } from '../registry/requestTypes';
 import {
   Breadcrumb,
   BreadcrumbButton,
@@ -23,10 +24,18 @@ import {
   Database20Regular,
   Settings20Regular,
   ArrowImport20Regular,
+  BracesVariable20Regular,
 } from '@fluentui/react-icons';
 import { useStudioStyles } from '../primitives/styles';
 import { RequestTypePicker } from '../primitives/RequestTypePicker';
 import { SettingsDrawer } from './SettingsDrawer';
+import { VariablesDialog } from './VariablesDialog';
+import { useVariables } from '../host/requestVariables';
+import { sameVariables, useRequestVariables } from '../state/requestScopedVariables';
+import { useRequestTests } from '../state/requestTests';
+import { loadSavedEntry } from '../state/loadSavedEntry';
+import { sameTests } from '../engine/tests/requestTests';
+import { useSavedRequests } from '../state/useSavedRequests';
 import { usePersistedSettings } from '../host/usePersistedSettings';
 import { ScopeChip } from './ScopeChip';
 import { useAccessMode } from '../host/useAccessMode';
@@ -89,6 +98,13 @@ export function FrameHeader({
   const env = getEnv();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  // The Variables dialog (#227), also opened from the URL bar's Variables button.
+  const [variablesOpen, setVariablesOpen] = useState(false);
+  const { setOpenDialog } = useVariables();
+  useEffect(() => {
+    setOpenDialog(() => setVariablesOpen(true));
+    return () => setOpenDialog(() => {});
+  }, [setOpenDialog]);
   const [settings, updateSettings] = usePersistedSettings();
   const { accessSummary } = useAccessMode();
   // The mode picker lives here, so this is also where result cards switch
@@ -100,6 +116,19 @@ export function FrameHeader({
   // publishing (e.g. specialty modes with no persistable state), the
   // buttons hide so the header doesn't carry inert chrome.
   const saveCtx = useSaveContext();
+  // The request's own variables (#227 PR 3): saved with it, put back on
+  // load, and a change to them is an unsaved change.
+  const requestVariables = useRequestVariables(activeId);
+  const { saved } = useSavedRequests();
+  const savedEntry = saveCtx?.lastSavedId
+    ? saved.find((e) => e.id === saveCtx.lastSavedId)
+    : undefined;
+  // Its tests (#267) too.
+  const requestTests = useRequestTests(activeId);
+  const variablesDirty =
+    !!savedEntry &&
+    (!sameVariables(savedEntry.variables, requestVariables) ||
+      !sameTests(savedEntry.tests, requestTests));
   return (
     <header className={s.header}>
       {!embedded && (
@@ -208,16 +237,22 @@ export function FrameHeader({
         <>
           <SavedLibraryButton
             modeId={saveCtx.modeId}
-            onLoad={saveCtx.onLoadSaved}
+            onLoad={(entry) => {
+              // The mode decides first (#456): a refused entry keeps its
+              // variables and tests off the request that stays.
+              void loadSavedEntry(entry, activeId, saveCtx.onLoadSaved);
+            }}
             currentId={saveCtx.lastSavedId}
-            dirty={saveCtx.dirty}
+            dirty={saveCtx.dirty || variablesDirty}
           />
           <SaveButton
             state={saveCtx.state}
             modeId={saveCtx.modeId}
-            dirty={saveCtx.dirty}
+            dirty={saveCtx.dirty || variablesDirty}
             lastSavedId={saveCtx.lastSavedId}
             onSaved={saveCtx.onSaved}
+            variables={requestVariables}
+            tests={requestTests}
           />
         </>
       )}
@@ -240,6 +275,9 @@ export function FrameHeader({
             <MenuItem icon={<ArrowImport20Regular />} onClick={() => setImportOpen(true)}>
               Import cURL command…
             </MenuItem>
+            <MenuItem icon={<BracesVariable20Regular />} onClick={() => setVariablesOpen(true)}>
+              Variables…
+            </MenuItem>
             <MenuItem icon={<Settings20Regular />} onClick={() => setSettingsOpen(true)}>
               Settings
             </MenuItem>
@@ -251,6 +289,12 @@ export function FrameHeader({
           <ImportCurlDialog open onClose={() => setImportOpen(false)} />
         </Suspense>
       )}
+      <VariablesDialog
+        open={variablesOpen}
+        onClose={() => setVariablesOpen(false)}
+        modeId={activeId}
+        requestName={findRequestType(activeId).name}
+      />
       <SettingsDrawer
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}

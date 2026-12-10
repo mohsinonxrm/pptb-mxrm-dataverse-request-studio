@@ -6,6 +6,7 @@
 // Usage:
 //   node .github/scripts/check-release.mjs                 # before the build
 //   node .github/scripts/check-release.mjs --dist          # after the build
+//   node .github/scripts/check-release.mjs --branch support/1.6   # as if merging into that branch
 //   node .github/scripts/check-release.mjs --dist --notes notes.md --repository owner/repo
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { badges } from './badges.mjs';
@@ -32,12 +33,19 @@ const badgeFiles = Object.fromEntries(
     return [file, existsSync(path) ? read(path) : undefined];
   }),
 );
+// The branch a PR merges into, or the branch pushed to (a tag build has none): a stable release on
+// main or support/X.Y must point readmeUrl at that branch (#446)
+const branch =
+  option('--branch') ??
+  (process.env.GITHUB_BASE_REF ||
+    (process.env.GITHUB_REF_TYPE === 'branch' ? process.env.GITHUB_REF_NAME : undefined));
 const problems = checkReleaseFiles({
   pkg,
   lock: JSON.parse(read('package-lock.json')),
   changelog: read('CHANGELOG.md'),
   readme: read('README.md'),
   badgeFiles,
+  branch,
 });
 
 if (args.includes('--dist')) {

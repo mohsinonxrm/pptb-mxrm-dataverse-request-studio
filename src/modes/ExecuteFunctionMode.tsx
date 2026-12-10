@@ -10,7 +10,7 @@
 // Reference:
 //   https://learn.microsoft.com/en-us/power-apps/developer/data-platform/webapi/use-web-api-functions
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Flash20Regular,
   Flash20Filled,
@@ -42,7 +42,7 @@ import { ActionParamForm } from '../editors/ActionParamForm';
 import { FunctionUrlPreview } from '../editors/FunctionUrlPreview';
 import { ResponsePropertiesCard } from '../editors/ResponsePropertiesCard';
 import { TargetEditor } from '../editors/TargetEditor';
-import { HeadersEditor, defaultReadHeaders, headerItemsToObject } from '../editors/HeadersEditor';
+import { HeadersEditor, headerItemsToObject } from '../editors/HeadersEditor';
 import { CodeView } from '../views/CodeView';
 import { ResultsView } from '../views/ResultsView';
 import { type CsdlAction } from '../metadata/actionsCsdl';
@@ -71,18 +71,14 @@ import { recordStatus, requiredStatus } from '../primitives/clauseStatus';
 import { disabledReasonFromAdvisories, firstBlocker } from '../primitives/advisories';
 import { invalidFunctionParamReason } from '../engine/executeBuilders';
 import { addRun, useRecentRuns } from '../state/runHistory';
+import { useResolvedState } from '../host/requestVariables';
+import { initialExecuteFunctionState } from '../state/initialModeStates';
+import { useImportedRequest } from '../state/modeHandoff';
+import { importExecuteFunction } from '../engine/curlImport/applyImport';
 
 // Empty initial state — no pre-seeded function. User picks from the live
 // CSDL once it loads.
-const initialState = (): ExecuteFunctionState => ({
-  functionName: null,
-  boundRecordId: null,
-  paramValues: {},
-  useParamAliases: true,
-  headers: defaultReadHeaders(),
-  category: 'oob',
-  dirty: new Set(),
-});
+const initialState = initialExecuteFunctionState;
 
 type RootClauseId = 'pick' | 'target' | 'params' | 'options' | 'headers';
 
@@ -90,6 +86,11 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
   const type = findRequestType('exec-function');
   const draft = useModeDraft('exec-function', deserializeExecuteFunction, initialState);
   const [state, setState] = useState(draft.state);
+  // Variables (#227): `sent` has every {{name}} resolved, for validation and
+  // Execute; `shown` keeps secrets as written, for the URL bar, Code tab and
+  // run history. Drafts and saved requests keep `state`, placeholders and all.
+  const vars = useResolvedState(state);
+  const { sent, shown } = vars;
   const [activePath, setActivePath] = useState<string>('pick');
   const [tab, setTab] = useState<MainTab>('builder');
   const [result, setResult] = useState<ExecResult | null>(null);
@@ -119,9 +120,9 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
   const bindingEntity = fn && fn.binding.kind !== 'unbound' ? fn.binding.entityType : null;
   const { table: bindingTable } = useLiveTable(bindingEntity);
   const built = useMemo(
-    () => buildExecuteFunction(state),
+    () => buildExecuteFunction(shown),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state, fn, bindingTable],
+    [shown, fn, bindingTable],
   );
 
   // Save / Load
@@ -152,7 +153,7 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
   const missingRequired = (fn?.parameters ?? [])
     .filter((p) => p.required)
     .filter((p) => {
-      const v = state.paramValues[p.name];
+      const v = sent.paramValues[p.name];
       return (
         v == null || (typeof v === 'string' && v === '') || (Array.isArray(v) && v.length === 0)
       );
@@ -160,13 +161,13 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
 
   // Ids, names and parameter values that go into the URL (#221).
   const urlPartProblem =
-    invalidUrlPartReason(requiresBoundRecord ? [['Bound record id', state.boundRecordId]] : []) ??
-    invalidFunctionParamReason(fn?.parameters ?? [], state.paramValues);
+    invalidUrlPartReason(requiresBoundRecord ? [['Bound record id', sent.boundRecordId]] : []) ??
+    invalidFunctionParamReason(fn?.parameters ?? [], sent.paramValues);
   // Execute blockers, as advisories with a way to the fix (#294).
   const advisories = firstBlocker([
     { when: !fn, id: 'function-pick', title: 'Pick a function.', focusNode: 'pick' },
     {
-      when: requiresBoundRecord && !state.boundRecordId,
+      when: requiresBoundRecord && !sent.boundRecordId,
       id: 'function-bound-record',
       title: `Function '${fn?.name}' is bound to ${boundEntity} — supply a source record.`,
       focusNode: 'target',
@@ -185,7 +186,7 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
       focusNode: missingRequired[0] ? `param:${missingRequired[0].name}` : 'params',
     },
     {
-      when: state.headers.some((h) => h.enabled && !h.name),
+      when: sent.headers.some((h) => h.enabled && !h.name),
       id: 'function-header-name',
       title: 'Fix empty header name.',
       focusNode: 'headers',
@@ -204,12 +205,13 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
 
   const onExecute = async () => {
     setLoading(true);
-    const res = await runtime.function(state, headerItemsToObject(state.headers, null));
+    const res = await runtime.function(sent, headerItemsToObject(sent.headers, null));
     setResult(res);
     setLoading(false);
     setTab('results');
     setRecents(
       addRun({
+        body: res.body,
         snapshot: currentSerialized,
         modeId: 'exec-function',
         url: built.relativeUrl,
@@ -232,14 +234,38 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
     setLastSavedId(saved.id);
     setLastSavedHash(hashState(saved.state));
   };
+  // An imported request (cURL or a collection, #230 follow-up) opens here.
+  // Like a recent run, it isn't a saved entry, so the save baseline stays.
+  useImportedRequest('exec-function', (request) => {
+    if (request.modeId !== 'exec-function') return;
+    setState(importExecuteFunction(initialState(), request));
+    setResult(null);
+    setBoundRecordName('');
+    setTab('builder');
+    setActivePath('pick');
+  });
+
+  // A load still resolving its action when a newer one starts, or when the
+  // mode closes, doesn't apply: it returns false, so the header leaves the
+  // request's variables and tests alone too (#456).
+  const loadSeq = useRef(0);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const onLoadSaved = async (entry: SavedRequest) => {
-    if (entry.modeId !== 'exec-function') return;
+    if (entry.modeId !== 'exec-function') return false;
+    const seq = ++loadSeq.current;
     const snap = entry.state as SerializedExecuteFunctionState;
     // Check the SNAPSHOT's function binding, not the currently selected one
     // (#56). A CSDL load failure skips the guard; the picker surfaces it.
     const snapFn = snap.functionName
       ? await actionsProvider.find(snap.functionName).catch(() => undefined)
       : undefined;
+    if (!mounted.current || seq !== loadSeq.current) return false;
     const snapEntity =
       snapFn && snapFn.binding.kind !== 'unbound' ? snapFn.binding.entityType : null;
     if (snapEntity && entities.length > 0 && !entities.some((e) => e.logicalName === snapEntity)) {
@@ -247,7 +273,7 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
         `Can't load "${entry.name}": bound entity \`${snapEntity}\` ` +
           `isn't available in this environment.`,
       );
-      return;
+      return false;
     }
     setState(deserializeExecuteFunction(snap));
     setLastSavedId(entry.id);
@@ -260,12 +286,16 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
   // Recent runs (#2) — restore a run's snapshot through the same loader as
   // the Saved library, but keep the current save baseline: a run isn't a
   // saved entry, so Save keeps targeting whatever it targeted before.
-  const onRecentClick = (run: RecentRun) => {
+  // The load is async (it resolves the action first), so the baseline is put
+  // back once it's done; restored straight away, the load's own
+  // `setLastSavedId(run.id)` landed after it (#459). A refused or overtaken
+  // load changed nothing, so there's nothing to put back.
+  const onRecentClick = async (run: RecentRun) => {
     const entry = recentRunAsSavedEntry(run, 'exec-function');
     if (!entry) return;
     const keepId = lastSavedId;
     const keepHash = lastSavedHash;
-    onLoadSaved(entry);
+    if ((await onLoadSaved(entry)) === false) return;
     setLastSavedId(keepId);
     setLastSavedHash(keepHash);
   };
@@ -331,7 +361,7 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
                 iconFilled: Table20Filled,
                 label: 'Source record',
                 // The one badge rule (#296, #417): the binding needs a record.
-                status: recordStatus(state.boundRecordId, true),
+                status: recordStatus(sent.boundRecordId, true),
                 badgeAppearance: 'ghost' as const,
                 dirty: state.dirty.has('target'),
               },
@@ -362,7 +392,7 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
                   fn?.parameters
                     .filter((p) => p.required)
                     .map((p) => {
-                      const v = state.paramValues[p.name];
+                      const v = sent.paramValues[p.name];
                       const isSet = !(
                         v == null ||
                         v === '' ||
@@ -563,7 +593,7 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
       break;
   }
 
-  const headersMap = headerItemsToObject(state.headers, null);
+  const headersMap = headerItemsToObject(shown.headers, null);
   const codeInputs = {
     method: 'GET',
     built,
@@ -596,8 +626,11 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
           disabledReason={disabledReason}
           loading={loading}
           onExecute={onExecute}
+          // Run on both connections (#231): the same request, to a chosen connection.
+          runOnBoth={(t) => runtime.function(sent, headerItemsToObject(sent.headers, null), t)}
           advisories={advisories}
           onAdvisoryFocus={setActivePath}
+          variables={vars}
         />
       }
     >
@@ -612,7 +645,8 @@ export function ExecuteFunctionMode({ themeMode }: { themeMode: ThemeMode }) {
             writeContext={{
               operation: 'function',
               table: boundEntity ?? '',
-              recordId: state.boundRecordId,
+              // The record the function ran on, not its {{name}} (#227).
+              recordId: sent.boundRecordId,
               recordName: boundRecordName || null,
               operationName: fn?.name ?? state.functionName ?? undefined,
               boundEntity: boundEntity ?? undefined,

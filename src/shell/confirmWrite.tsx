@@ -40,8 +40,22 @@ export function EnvironmentBadge({ environment }: { environment: string }) {
   );
 }
 
-function TargetSummary({ spec, target }: { spec: WriteConfirmSpec; target: WriteTarget }) {
+function EnvironmentLine({ target }: { target: WriteTarget }) {
   const host = target.environmentUrl.replace(/^https?:\/\//, '').replace(/\/$/, '');
+  return (
+    <span style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+      <strong>{target.connectionName || host || '(no connection)'}</strong>
+      <EnvironmentBadge environment={target.environment} />
+      {host && target.connectionName && (
+        <Caption1 style={{ color: tokens.colorNeutralForeground3, wordBreak: 'break-all' }}>
+          {host}
+        </Caption1>
+      )}
+    </span>
+  );
+}
+
+function TargetSummary({ spec, targets }: { spec: WriteConfirmSpec; targets: WriteTarget[] }) {
   return (
     <div
       style={{
@@ -55,15 +69,11 @@ function TargetSummary({ spec, target }: { spec: WriteConfirmSpec; target: Write
       }}
     >
       <div style={row}>
-        <span style={label}>Environment</span>
-        <span style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-          <strong>{target.connectionName || host || '(no connection)'}</strong>
-          <EnvironmentBadge environment={target.environment} />
-          {host && target.connectionName && (
-            <Caption1 style={{ color: tokens.colorNeutralForeground3, wordBreak: 'break-all' }}>
-              {host}
-            </Caption1>
-          )}
+        <span style={label}>{targets.length > 1 ? 'Environments' : 'Environment'}</span>
+        <span style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          {targets.map((t, i) => (
+            <EnvironmentLine key={i} target={t} />
+          ))}
         </span>
       </div>
       <div style={row}>
@@ -86,30 +96,39 @@ function TargetSummary({ spec, target }: { spec: WriteConfirmSpec; target: Write
 
 /**
  * Ask before sending a write. Resolves true to go ahead. The caller decides
- * whether to ask at all (needsWriteConfirmation).
+ * whether to ask at all (needsWriteConfirmation). Several targets (Run on
+ * both connections, #231) are all named, and the strictest rule applies.
  */
 export function confirmWrite(
   spec: WriteConfirmSpec,
-  target: WriteTarget,
+  target: WriteTarget | WriteTarget[],
   options: { productionSafeMode: boolean; verb: string },
 ): Promise<boolean> {
-  const prod = isProductionEnvironment(target.environment);
-  const typed = requiresTypedConfirmation(spec, target.environment, options.productionSafeMode);
+  const targets = Array.isArray(target) ? target : [target];
+  const prod = targets.some((t) => isProductionEnvironment(t.environment));
+  const typed = targets.some((t) =>
+    requiresTypedConfirmation(spec, t.environment, options.productionSafeMode),
+  );
+  const both = targets.length > 1;
   return confirmDialog({
-    title: `Confirm: ${spec.operation}`,
+    title: `Confirm: ${spec.operation}${both ? ' on both connections' : ''}`,
     wide: true,
     destructive: spec.highImpact || prod,
     confirmLabel: options.verb,
     typeToConfirm: typed ? confirmWordOf(spec) : undefined,
     message: (
       <>
-        <TargetSummary spec={spec} target={target} />
+        <TargetSummary spec={spec} targets={targets} />
         <p style={{ margin: `${tokens.spacingVerticalM} 0 0` }}>
           {prod
-            ? 'This is a Production environment. The request runs as soon as you confirm, and it changes data there.'
-            : spec.highImpact
-              ? "This request changes data and can't be undone from here."
-              : 'This request changes data.'}
+            ? both
+              ? 'One of these is a Production environment. The request runs on both as soon as you confirm, and it changes data there.'
+              : 'This is a Production environment. The request runs as soon as you confirm, and it changes data there.'
+            : both
+              ? 'This request changes data in both environments.'
+              : spec.highImpact
+                ? "This request changes data and can't be undone from here."
+                : 'This request changes data.'}
         </p>
       </>
     ),

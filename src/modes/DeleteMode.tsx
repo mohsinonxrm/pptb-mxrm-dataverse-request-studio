@@ -73,7 +73,7 @@ import { notify } from '../shell/dialogs';
 import { useStudioStyles } from '../primitives/styles';
 import { TargetEditor } from '../editors/TargetEditor';
 import { PaneHead } from '../editors/PaneHead';
-import { HeadersEditor, defaultWriteHeaders, headerItemsToObject } from '../editors/HeadersEditor';
+import { HeadersEditor, headerItemsToObject } from '../editors/HeadersEditor';
 import { PreconditionEditor, etagProblem } from '../editors/PreconditionEditor';
 import { BypassEditor, summarize as summarizeBypass } from '../editors/BypassEditor';
 import { detectBypassAdvisories } from '../engine/bypassAdvisories';
@@ -84,7 +84,7 @@ import { findTable } from '../metadata/metadata';
 import { findRequestType } from '../registry/requestTypes';
 import { buildDelete } from '../engine/urlBuilder';
 import { runtime, type ExecResult } from '../engine/runtime';
-import { defaultBypassOptions, type DeleteState, type DeleteScope } from '../state/writeState';
+import { type DeleteState, type DeleteScope } from '../state/writeState';
 import type { RecentRun } from '../state/readState';
 import type { ThemeMode } from '../theme/theme';
 import { useLiveTable } from '../host/useLiveMetadata';
@@ -111,21 +111,13 @@ import { recordStatus } from '../primitives/clauseStatus';
 import { isColumnInScope, useAdvancedFindOnly } from '../state/metadataScope';
 import { addRun, useRecentRuns } from '../state/runHistory';
 import { useImportedRequest } from '../state/modeHandoff';
+import { useResolvedState } from '../host/requestVariables';
 import { importDelete } from '../engine/curlImport/applyImport';
 import { composeHeaderItems } from '../engine/requestHeaders';
+import { BatchTransportNote } from '../primitives/BatchTransportNote';
+import { initialDeleteState } from '../state/initialModeStates';
 
-const initialState = (): DeleteState => ({
-  table: '',
-  recordId: null,
-  scope: { kind: 'whole-row' },
-  concurrency: { kind: 'none' },
-  headers: defaultWriteHeaders(),
-  bypassCustomPlugins: false,
-  bypass: defaultBypassOptions(),
-  confirmText: '',
-  acknowledged: false,
-  dirty: new Set(),
-});
+const initialState = initialDeleteState;
 
 type RootClauseId = 'target' | 'scope' | 'confirmation' | 'precondition' | 'headers' | 'bypass';
 
@@ -138,6 +130,11 @@ export function DeleteMode({ themeMode }: { themeMode: ThemeMode }) {
   const type = findRequestType('delete');
   const draft = useModeDraft('delete', deserializeDelete, initialState);
   const [state, setState] = useState(draft.state);
+  // Variables (#227): `sent` has every {{name}} resolved, for validation and
+  // Execute; `shown` keeps secrets as written, for the URL bar, Code tab and
+  // run history. Drafts and saved requests keep `state`, placeholders and all.
+  const vars = useResolvedState(state);
+  const { sent, shown } = vars;
   // Live-metadata subscription so child editors re-render when columns/relationships land.
   // The live table is a memo dependency below: build*() reads metadata via
   // findTable(), which is empty until the fetch lands — keying on `state`
@@ -158,7 +155,7 @@ export function DeleteMode({ themeMode }: { themeMode: ThemeMode }) {
   const [lastSavedHash, setLastSavedHash] = useState<string | null>(draft.lastSavedHash);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const built = useMemo(() => buildDelete(state), [state, liveTable]);
+  const built = useMemo(() => buildDelete(shown), [shown, liveTable]);
   const tbl = findTable(state.table);
 
   // ── Live row preview ──
@@ -187,14 +184,16 @@ export function DeleteMode({ themeMode }: { themeMode: ThemeMode }) {
   const [pickedRowLoading, setPickedRowLoading] = useState(false);
   const [pickedRowError, setPickedRowError] = useState<string | null>(null);
 
+  // The resolved record id (#227): a {{name}} that isn't a GUID isn't fetched.
+  const sentRecordId = sent.recordId;
   useEffect(() => {
     let cancelled = false;
     setPickedRowError(null);
-    if (!state.recordId || !state.table || !tbl) {
+    if (!sentRecordId || !state.table || !tbl) {
       setPickedRow(null);
       return;
     }
-    if (!isValidGuid(state.recordId)) {
+    if (!isValidGuid(sentRecordId)) {
       setPickedRow(null);
       return;
     }
@@ -220,7 +219,7 @@ export function DeleteMode({ themeMode }: { themeMode: ThemeMode }) {
     // Use the same URL form as executeRetrieveSingle (leading slash).
     // PPTB's queryData accepts both forms in different paths but the
     // single-record form is more reliable with the leading slash.
-    const url = `/${tbl.entitySetName}(${state.recordId})?$select=${[...cols].join(',')}`;
+    const url = `/${tbl.entitySetName}(${sentRecordId})?$select=${[...cols].join(',')}`;
     // Drop the previous record's row before fetching, so its name can't be
     // offered for the typed confirmation while this fetch is in flight (#46).
     setPickedRow(null);
@@ -259,7 +258,7 @@ export function DeleteMode({ themeMode }: { themeMode: ThemeMode }) {
     return () => {
       cancelled = true;
     };
-  }, [state.recordId, state.table, tbl]);
+  }, [sentRecordId, state.table, tbl]);
 
   // Picker-primary wins over fetch-derived primary. The fetch is only
   // for the secondary identifier (accountnumber etc.) in the danger card.
@@ -295,7 +294,7 @@ export function DeleteMode({ themeMode }: { themeMode: ThemeMode }) {
   };
 
   const onLoadSaved = (entry: SavedRequest) => {
-    if (entry.modeId !== 'delete') return;
+    if (entry.modeId !== 'delete') return false;
     const snap = entry.state as SerializedDeleteState;
     // Lenient table check — entity list may still be warming up.
     if (entities.length > 0 && !entities.some((e) => e.logicalName === snap.table)) {
@@ -304,7 +303,7 @@ export function DeleteMode({ themeMode }: { themeMode: ThemeMode }) {
           `isn't available in this environment. The solution may have been ` +
           `removed or you may be connected to a different org.`,
       );
-      return;
+      return false;
     }
     setState(deserializeDelete(snap));
     setLastSavedId(entry.id);
@@ -364,62 +363,37 @@ export function DeleteMode({ themeMode }: { themeMode: ThemeMode }) {
     // step-id + flow-suppress advisories into the same Advisory shape).
     out.push(...detectBypassAdvisories(state.bypass, 'bypass'));
 
-    if (state.table && state.recordId && !isValidGuid(state.recordId)) {
+    if (state.table && sent.recordId && !isValidGuid(sent.recordId)) {
       out.push({
         id: 'del-bad-guid',
         severity: 'error',
         source: 'validation',
         focusNode: 'target',
         title: 'Invalid record id',
-        body: `"${state.recordId}" isn't a valid GUID. DELETE will fail at the wire.`,
-      });
-    }
-
-    // Single-property delete + embedded-in-PPTB = unsupported by the host
-    // (see executeDelete for the full reasoning). We still let the user
-    // author the request and copy the URL / Code snippet, but block
-    // Execute so we don't silently whole-row-delete instead. In standalone
-    // mode there's no host at all — Execute is already disabled by the
-    // missing dataverseAPI — but we surface the advisory anyway so the
-    // limitation is documented.
-    if (state.scope.kind === 'single-property') {
-      out.push({
-        id: 'del-single-property-unsupported',
-        severity: 'error',
-        source: 'validation',
-        focusNode: 'scope',
-        title: "Single-property DELETE isn't supported by the PPTB host",
-        body: (
-          <>
-            DRS authors the correct URL{' '}
-            <code>DELETE /{state.table ? `&lt;set&gt;` : ''}(&lt;id&gt;)/&lt;column&gt;</code>, but
-            PPTB&apos;s <code>dataverseAPI</code> only exposes whole-row delete — there&apos;s no
-            raw-request hook for property-path URLs. To clear one column from inside PPTB, switch to{' '}
-            <strong>Update mode</strong> and set the column to <code>null</code>. To use the
-            property-DELETE pattern, copy the URL from the URL bar (or the Code-tab{' '}
-            <code>fetch</code> snippet) and run it from Postman / curl / the JS SDK / Power
-            Automate.
-          </>
-        ),
+        body: `"${shown.recordId}" isn't a valid GUID. DELETE will fail at the wire.`,
       });
     }
 
     return out;
-  }, [state.bypass, state.table, state.recordId, state.scope]);
+  }, [state.bypass, state.table, sent.recordId, shown.recordId]);
 
   const bypassBlocker = disabledReasonFromAdvisories(advisories);
 
+  // Checked on the resolved request (#227); the typed confirmation is UI, so
+  // it stays on `state`.
   const disabledReason = !tbl
     ? 'Pick a target table first.'
-    : !state.recordId
+    : !sent.recordId
       ? 'Pick a record to delete.'
-      : !isValidGuid(state.recordId)
+      : !isValidGuid(sent.recordId)
         ? 'Record id is not a valid GUID.'
-        : state.scope.kind === 'single-property' && !state.scope.column
+        : sent.scope.kind === 'single-property' && !sent.scope.column
           ? 'Pick a column to clear.'
-          : state.concurrency.kind === 'etag' && etagProblem(state.concurrency.etag)
-            ? etagProblem(state.concurrency.etag)
-            : state.headers.some((h) => h.enabled && !h.name)
+          : sent.scope.kind === 'whole-row' &&
+              sent.concurrency.kind === 'etag' &&
+              etagProblem(sent.concurrency.etag)
+            ? etagProblem(sent.concurrency.etag)
+            : sent.headers.some((h) => h.enabled && !h.name)
               ? 'Fix empty header name.'
               : requireTypedConfirm && pickedRowLoading && !pickedPrimaryFromPicker
                 ? 'Loading the record…'
@@ -433,7 +407,7 @@ export function DeleteMode({ themeMode }: { themeMode: ThemeMode }) {
 
   const onExecute = async () => {
     setLoading(true);
-    const res = await runtime.delete(state, headerItemsToObject(effectiveHeaders, null));
+    const res = await runtime.delete(sent, headerItemsToObject(composeHeaderItems(sent), null));
     setResult(res);
     setLoading(false);
     setTab('results');
@@ -454,13 +428,18 @@ export function DeleteMode({ themeMode }: { themeMode: ThemeMode }) {
     setState((s) => ({ ...s, dirty: new Set(), confirmText: '', acknowledged: false }));
   };
 
-  const effectiveHeaders = useMemo(() => composeHeaderItems(state), [state]);
+  const effectiveHeaders = useMemo(() => composeHeaderItems(shown), [shown]);
 
   const scopeBadge =
     state.scope.kind === 'whole-row' ? 'row' : `clear ${state.scope.column ?? '?'}`;
   // DELETE only supports `If-Match: "<etag>"` per docs — no `*` form,
   // no `If-None-Match`. Two badge states only.
-  const concurrencyBadge = state.concurrency.kind === 'etag' ? 'If-Match: etag' : 'none';
+  const concurrencyBadge =
+    state.scope.kind === 'single-property'
+      ? 'n/a for single property'
+      : state.concurrency.kind === 'etag'
+        ? 'If-Match: etag'
+        : 'none';
 
   const isWholeRow = state.scope.kind === 'whole-row';
   const confirmOk =
@@ -482,7 +461,7 @@ export function DeleteMode({ themeMode }: { themeMode: ThemeMode }) {
             ? primaryName || `${tbl?.displayName ?? ''} (selected)`
             : 'Pick a record',
           // The one badge rule (#296, #417), as the drawer's blockers say it.
-          status: recordStatus(state.recordId, !!tbl),
+          status: recordStatus(sent.recordId, !!tbl),
           dirty: state.dirty.has('target'),
         },
         {
@@ -539,7 +518,7 @@ export function DeleteMode({ themeMode }: { themeMode: ThemeMode }) {
     {
       id: 'headers',
       label: 'Headers',
-      meta: `${state.headers.filter((h) => h.enabled).length + (state.concurrency.kind !== 'none' ? 1 : 0)} active`,
+      meta: `${state.headers.filter((h) => h.enabled).length + (state.scope.kind === 'whole-row' && state.concurrency.kind !== 'none' ? 1 : 0)} active`,
       items: [
         {
           id: 'headers',
@@ -645,6 +624,11 @@ export function DeleteMode({ themeMode }: { themeMode: ThemeMode }) {
           // "require existing" adds no value. Restrict to None + ETag.
           available={['none', 'etag']}
           group="write"
+          notApplicable={
+            state.scope.kind === 'single-property'
+              ? "Not sent when clearing one column: Dataverse doesn't support If-Match on a column's URL and rejects the request. Switch the scope back to the whole row to use optimistic concurrency."
+              : null
+          }
         />
       );
       break;
@@ -716,6 +700,7 @@ export function DeleteMode({ themeMode }: { themeMode: ThemeMode }) {
           onExecute={onExecute}
           advisories={advisories}
           onAdvisoryFocus={setActivePath}
+          variables={vars}
         />
       }
     >
@@ -730,7 +715,7 @@ export function DeleteMode({ themeMode }: { themeMode: ThemeMode }) {
             writeContext={{
               operation: 'delete',
               table: state.table,
-              recordId: state.recordId,
+              recordId: sent.recordId,
               recordName: primaryName,
               clearedColumn: state.scope.kind === 'single-property' ? state.scope.column : null,
             }}
@@ -1458,15 +1443,7 @@ function ScopeEditor({
         group="write"
       />
       {scope.kind === 'single-property' && (
-        <MessageBar layout="multiline" intent="warning" style={{ marginBottom: 14, maxWidth: 720 }}>
-          <MessageBarBody>
-            <MessageBarTitle>Author-only inside PPTB</MessageBarTitle>
-            PPTB&apos;s <code>dataverseAPI</code> doesn&apos;t expose property-path DELETE — only
-            whole-row. DRS shows the correct URL + code so you can copy it for use outside (Postman,
-            curl, SDK, Flow). To clear one column from inside PPTB, use <strong>Update mode</strong>{' '}
-            and set the column to <code>null</code>.
-          </MessageBarBody>
-        </MessageBar>
+        <BatchTransportNote style={{ marginBottom: 14, maxWidth: 720 }} />
       )}
       <div style={{ maxWidth: 720 }}>
         <Field label="Scope">

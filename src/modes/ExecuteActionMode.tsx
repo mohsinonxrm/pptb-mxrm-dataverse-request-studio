@@ -10,7 +10,7 @@
 // Reference:
 //   https://learn.microsoft.com/en-us/power-apps/developer/data-platform/webapi/use-web-api-actions
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Flash20Regular,
   Flash20Filled,
@@ -32,7 +32,7 @@ import { ActionParamForm } from '../editors/ActionParamForm';
 import { RequestBodyPreview } from '../editors/RequestBodyPreview';
 import { ResponsePropertiesCard } from '../editors/ResponsePropertiesCard';
 import { TargetEditor } from '../editors/TargetEditor';
-import { HeadersEditor, defaultWriteHeaders, headerItemsToObject } from '../editors/HeadersEditor';
+import { HeadersEditor, headerItemsToObject } from '../editors/HeadersEditor';
 import { CodeView } from '../views/CodeView';
 import { ResultsView } from '../views/ResultsView';
 import { type CsdlAction } from '../metadata/actionsCsdl';
@@ -60,10 +60,12 @@ import { invalidUrlPartReason } from '../primitives/urlParts';
 import { recordStatus, requiredStatus } from '../primitives/clauseStatus';
 import { disabledReasonFromAdvisories, firstBlocker } from '../primitives/advisories';
 import { addRun, useRecentRuns } from '../state/runHistory';
+import { useResolvedState } from '../host/requestVariables';
 import { useImportedRequest } from '../state/modeHandoff';
 import { importExecuteAction } from '../engine/curlImport/applyImport';
+import { initialExecuteActionState, type ActionCategory } from '../state/initialModeStates';
 
-export type ActionCategory = 'oob' | 'custom-api' | 'custom-action';
+export type { ActionCategory };
 
 interface ModeConfig {
   registryId: string;
@@ -105,14 +107,7 @@ const CONFIGS: Record<ActionCategory, ModeConfig> = {
 
 // Empty initial state — no pre-seeded action. User picks from the live CSDL
 // once it loads. Matches the empty-start pattern used across every mode.
-const initialState = (cat: ActionCategory): ExecuteActionState => ({
-  actionName: null,
-  boundRecordId: null,
-  paramValues: {},
-  headers: defaultWriteHeaders(),
-  category: cat,
-  dirty: new Set(),
-});
+const initialState = initialExecuteActionState;
 
 type RootClauseId = 'pick' | 'target' | 'params' | 'headers';
 
@@ -128,6 +123,11 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
     initialState(category),
   );
   const [state, setState] = useState(draft.state);
+  // Variables (#227): `sent` has every {{name}} resolved, for validation and
+  // Execute; `shown` keeps secrets as written, for the URL bar, Code tab and
+  // run history. Drafts and saved requests keep `state`, placeholders and all.
+  const vars = useResolvedState(state);
+  const { sent, shown } = vars;
   const [activePath, setActivePath] = useState<string>('pick');
   const [tab, setTab] = useState<MainTab>('builder');
   const [result, setResult] = useState<ExecResult | null>(null);
@@ -162,14 +162,14 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
     action && action.binding.kind !== 'unbound' ? action.binding.entityType : null;
   const { table: bindingTable } = useLiveTable(bindingEntity);
   const built = useMemo(
-    () => buildExecuteAction(state),
+    () => buildExecuteAction(shown),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state, action, bindingTable],
+    [shown, action, bindingTable],
   );
   const body = useMemo(
-    () => buildExecuteActionBody(state),
+    () => buildExecuteActionBody(shown),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state, action],
+    [shown, action],
   );
 
   // Save / Load tracking
@@ -239,7 +239,7 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
   const missingRequired = (action?.parameters ?? [])
     .filter((p) => p.required)
     .filter((p) => {
-      const v = state.paramValues[p.name];
+      const v = sent.paramValues[p.name];
       return (
         v == null || (typeof v === 'string' && v === '') || (Array.isArray(v) && v.length === 0)
       );
@@ -247,13 +247,13 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
 
   // Ids and names that go into the URL as-is (#221).
   const urlPartProblem = invalidUrlPartReason(
-    requiresBoundRecord ? [['Bound record id', state.boundRecordId]] : [],
+    requiresBoundRecord ? [['Bound record id', sent.boundRecordId]] : [],
   );
   // Execute blockers, as advisories with a way to the fix (#294).
   const advisories = firstBlocker([
     { when: !action, id: 'action-pick', title: 'Pick an action.', focusNode: 'pick' },
     {
-      when: requiresBoundRecord && !state.boundRecordId,
+      when: requiresBoundRecord && !sent.boundRecordId,
       id: 'action-bound-record',
       title: `Action '${action?.name}' is bound to ${boundEntity} — supply a source record.`,
       focusNode: 'target',
@@ -276,7 +276,7 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
       focusNode: missingRequired[0] ? `param:${missingRequired[0].name}` : 'params',
     },
     {
-      when: state.headers.some((h) => h.enabled && !h.name),
+      when: sent.headers.some((h) => h.enabled && !h.name),
       id: 'action-header-name',
       title: 'Fix empty header name.',
       focusNode: 'headers',
@@ -292,12 +292,13 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
 
   const onExecute = async () => {
     setLoading(true);
-    const res = await runtime.action(state, headerItemsToObject(state.headers, null));
+    const res = await runtime.action(sent, headerItemsToObject(sent.headers, null));
     setResult(res);
     setLoading(false);
     setTab('results');
     setRecents(
       addRun({
+        body: res.body,
         snapshot: currentSerialized,
         modeId: config.registryId,
         url: built.relativeUrl,
@@ -324,8 +325,20 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
     setLastSavedId(saved.id);
     setLastSavedHash(hashState(saved.state));
   };
+  // A load still resolving its action when a newer one starts, or when the
+  // mode closes, doesn't apply: it returns false, so the header leaves the
+  // request's variables and tests alone too (#456).
+  const loadSeq = useRef(0);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const onLoadSaved = async (entry: SavedRequest) => {
-    if (entry.modeId !== 'exec-action') return;
+    if (entry.modeId !== 'exec-action') return false;
+    const seq = ++loadSeq.current;
     const snap = entry.state as SerializedExecuteActionState;
     // Entity-existence guard only matters for bound actions; unbound is fine
     // even on orgs that don't have the source's entity provisioned (rare).
@@ -334,6 +347,7 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
     const snapAction = snap.actionName
       ? await actionsProvider.find(snap.actionName).catch(() => undefined)
       : undefined;
+    if (!mounted.current || seq !== loadSeq.current) return false;
     const snapEntity =
       snapAction && snapAction.binding.kind !== 'unbound' ? snapAction.binding.entityType : null;
     if (snapEntity && entities.length > 0 && !entities.some((e) => e.logicalName === snapEntity)) {
@@ -341,7 +355,7 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
         `Can't load "${entry.name}": bound entity \`${snapEntity}\` ` +
           `isn't available in this environment.`,
       );
-      return;
+      return false;
     }
     setState(deserializeExecuteAction(snap));
     setLastSavedId(entry.id);
@@ -354,12 +368,16 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
   // Recent runs (#2) — restore a run's snapshot through the same loader as
   // the Saved library, but keep the current save baseline: a run isn't a
   // saved entry, so Save keeps targeting whatever it targeted before.
-  const onRecentClick = (run: RecentRun) => {
+  // The load is async (it resolves the action first), so the baseline is put
+  // back once it's done; restored straight away, the load's own
+  // `setLastSavedId(run.id)` landed after it (#459). A refused or overtaken
+  // load changed nothing, so there's nothing to put back.
+  const onRecentClick = async (run: RecentRun) => {
     const entry = recentRunAsSavedEntry(run, 'exec-action');
     if (!entry) return;
     const keepId = lastSavedId;
     const keepHash = lastSavedHash;
-    onLoadSaved(entry);
+    if ((await onLoadSaved(entry)) === false) return;
     setLastSavedId(keepId);
     setLastSavedHash(keepHash);
   };
@@ -440,7 +458,7 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
                 iconFilled: Table20Filled,
                 label: 'Source record',
                 // The one badge rule (#296, #417): the binding needs a record.
-                status: recordStatus(state.boundRecordId, true),
+                status: recordStatus(sent.boundRecordId, true),
                 badgeAppearance: 'ghost' as const,
                 dirty: state.dirty.has('target'),
               },
@@ -472,7 +490,7 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
             action?.parameters
               .filter((p) => p.required)
               .map((p) => {
-                const v = state.paramValues[p.name];
+                const v = sent.paramValues[p.name];
                 const isSet = !(v == null || v === '' || (Array.isArray(v) && v.length === 0));
                 return {
                   id: `param:${p.name}`,
@@ -610,7 +628,7 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
       break;
   }
 
-  const headersMap = headerItemsToObject(state.headers, null);
+  const headersMap = headerItemsToObject(shown.headers, null);
   const codeInputs = {
     method: 'POST',
     built,
@@ -661,8 +679,11 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
           disabledReason={disabledReason}
           loading={loading}
           onExecute={onExecute}
+          // Run on both connections (#231): the same request, to a chosen connection.
+          runOnBoth={(t) => runtime.action(sent, headerItemsToObject(sent.headers, null), t)}
           advisories={advisories}
           onAdvisoryFocus={setActivePath}
+          variables={vars}
         />
       }
     >
@@ -677,7 +698,8 @@ export function ExecuteActionMode({ themeMode, category }: ExecuteActionModeProp
             writeContext={{
               operation: 'action',
               table: boundEntity ?? '',
-              recordId: state.boundRecordId,
+              // The record the action ran on, not its {{name}} (#227).
+              recordId: sent.boundRecordId,
               recordName: boundRecordName || null,
               operationName: action?.name ?? state.actionName ?? undefined,
               boundEntity: boundEntity ?? undefined,

@@ -38,8 +38,8 @@ import { notify } from '../shell/dialogs';
 import { TargetEditor } from '../editors/TargetEditor';
 import { SelectEditor } from '../editors/SelectEditor';
 import { FieldSetEditor, seedRequiredFieldValues } from '../editors/FieldSetEditor';
-import { PreferEditor, emptyPrefer, preferToHeaderString } from '../editors/PreferEditor';
-import { HeadersEditor, defaultWriteHeaders, headerItemsToObject } from '../editors/HeadersEditor';
+import { PreferEditor, preferToHeaderString } from '../editors/PreferEditor';
+import { HeadersEditor, headerItemsToObject } from '../editors/HeadersEditor';
 import { BypassEditor, summarize as summarizeBypass } from '../editors/BypassEditor';
 import { detectBypassAdvisories } from '../engine/bypassAdvisories';
 import { disabledReasonFromAdvisories, firstBlocker } from '../primitives/advisories';
@@ -51,7 +51,7 @@ import { findTable } from '../metadata/metadata';
 import { findRequestType } from '../registry/requestTypes';
 import { buildCreate, buildCreateBody } from '../engine/urlBuilder';
 import { runtime, type ExecResult } from '../engine/runtime';
-import { defaultBypassOptions, type CreateState, type CreateFieldValue } from '../state/writeState';
+import { type CreateState, type CreateFieldValue } from '../state/writeState';
 import type { RecentRun } from '../state/readState';
 import type { ThemeMode } from '../theme/theme';
 import { useLiveTable } from '../host/useLiveMetadata';
@@ -70,9 +70,11 @@ import { useLatestCallback } from '../primitives/useLatestCallback';
 import { missingRequiredColumns, rawBodyBlocker } from '../engine/fieldBody';
 import { addRun, useRecentRuns } from '../state/runHistory';
 import { useImportedRequest } from '../state/modeHandoff';
+import { useResolvedState } from '../host/requestVariables';
 import { importCreate } from '../engine/curlImport/applyImport';
 import { composeHeaderItems } from '../engine/requestHeaders';
 import { requiredStatus } from '../primitives/clauseStatus';
+import { initialCreateState } from '../state/initialModeStates';
 
 // ──────────────────────────────────────────────────────────────
 // Initial state
@@ -82,18 +84,7 @@ import { requiredStatus } from '../primitives/clauseStatus';
 // Previously this seeded "account" with a hardcoded sample name, which
 // was active misinformation against a live org that may not even have
 // the account entity provisioned.
-const initialState = (): CreateState => ({
-  table: '',
-  fieldValues: {},
-  nullFields: [],
-  rawBody: null,
-  prefer: { ...emptyPrefer(), formattedValues: true, returnRepresentation: true },
-  headers: defaultWriteHeaders(),
-  returnSelect: [],
-  duplicateDetection: false,
-  bypass: defaultBypassOptions(),
-  dirty: new Set(),
-});
+const initialState = initialCreateState;
 
 type RootClauseId = 'target' | 'fieldset' | 'prefer' | 'returnselect' | 'headers' | 'bypass';
 
@@ -101,6 +92,11 @@ export function CreateMode({ themeMode }: { themeMode: ThemeMode }) {
   const type = findRequestType('create');
   const draft = useModeDraft('create', deserializeCreate, initialState);
   const [state, setState] = useState(draft.state);
+  // Variables (#227): `sent` has every {{name}} resolved, for validation and
+  // Execute; `shown` keeps secrets as written, for the URL bar, Code tab and
+  // run history. Drafts and saved requests keep `state`, placeholders and all.
+  const vars = useResolvedState(state);
+  const { sent, shown } = vars;
   // Live-metadata subscription so child editors re-render when columns/relationships land.
   // The live table is a memo dependency below: build*() reads metadata via
   // findTable(), which is empty until the fetch lands — keying on `state`
@@ -121,9 +117,11 @@ export function CreateMode({ themeMode }: { themeMode: ThemeMode }) {
   const [lastSavedHash, setLastSavedHash] = useState<string | null>(draft.lastSavedHash);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const built = useMemo(() => buildCreate(state), [state, liveTable]);
+  const built = useMemo(() => buildCreate(shown), [shown, liveTable]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const body = useMemo(() => buildCreateBody(state), [state, liveTable]);
+  const body = useMemo(() => buildCreateBody(shown), [shown, liveTable]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
+  const sentBody = useMemo(() => buildCreateBody(sent), [sent, liveTable]);
   const tbl = findTable(state.table);
 
   const markDirty = (id: string) =>
@@ -174,13 +172,13 @@ export function CreateMode({ themeMode }: { themeMode: ThemeMode }) {
     return missingRequiredColumns(
       tbl,
       tbl.columns,
-      state.rawBody,
-      state.fieldValues,
-      state.nullFields,
+      sent.rawBody,
+      sent.fieldValues,
+      sent.nullFields,
     ).map((c) => c.logicalName);
-  }, [tbl, state.rawBody, state.fieldValues, state.nullFields]);
+  }, [tbl, sent.rawBody, sent.fieldValues, sent.nullFields]);
 
-  const jsonBlocker = rawBodyBlocker(state.rawBody);
+  const jsonBlocker = rawBodyBlocker(sent.rawBody);
   // Execute blockers, as advisories with a way to the fix (#294).
   const blockers = firstBlocker([
     { when: !tbl, id: 'create-table', title: 'Pick a target table first.', focusNode: 'target' },
@@ -198,7 +196,7 @@ export function CreateMode({ themeMode }: { themeMode: ThemeMode }) {
       focusNode: 'headers',
     },
     {
-      when: Object.keys(body).length === 0,
+      when: Object.keys(sentBody).length === 0,
       id: 'create-empty-body',
       title: 'Body is empty — set at least one field.',
       focusNode: 'fieldset',
@@ -208,12 +206,13 @@ export function CreateMode({ themeMode }: { themeMode: ThemeMode }) {
   // ── Execute ──
   const onExecute = async () => {
     setLoading(true);
-    const res = await runtime.create(state, headerItemsToObject(headers, null));
+    const res = await runtime.create(sent, headerItemsToObject(composeHeaderItems(sent), null));
     setResult(res);
     setLoading(false);
     setTab('results');
     setRecents(
       addRun({
+        body: res.body,
         snapshot: currentSerialized,
         modeId: 'create',
         url: built.relativeUrl,
@@ -227,7 +226,7 @@ export function CreateMode({ themeMode }: { themeMode: ThemeMode }) {
   };
 
   // ── Headers (auto-toggle MSCRM.SuppressDuplicateDetection + bypass composer) ──
-  const headers = useMemo(() => composeHeaderItems(state), [state]);
+  const headers = useMemo(() => composeHeaderItems(shown), [shown]);
 
   // ── Advisories — bypass family ──
   const bypassAdvisories = useMemo(
@@ -251,7 +250,7 @@ export function CreateMode({ themeMode }: { themeMode: ThemeMode }) {
   };
 
   const onLoadSaved = (entry: SavedRequest) => {
-    if (entry.modeId !== 'create') return;
+    if (entry.modeId !== 'create') return false;
     const snap = entry.state as SerializedCreateState;
     if (entities.length > 0 && !entities.some((e) => e.logicalName === snap.table)) {
       notify(
@@ -259,7 +258,7 @@ export function CreateMode({ themeMode }: { themeMode: ThemeMode }) {
           `isn't available in this environment. The solution may have been ` +
           `removed or you may be connected to a different org.`,
       );
-      return;
+      return false;
     }
     setState(deserializeCreate(snap));
     setLastSavedId(entry.id);
@@ -545,8 +544,13 @@ export function CreateMode({ themeMode }: { themeMode: ThemeMode }) {
           disabledReason={disabledReason}
           loading={loading}
           onExecute={onExecute}
+          // Run on both connections (#231): the same request, to a chosen connection.
+          runOnBoth={(t) =>
+            runtime.create(sent, headerItemsToObject(composeHeaderItems(sent), null), t)
+          }
           advisories={advisories}
           onAdvisoryFocus={setActivePath}
+          variables={vars}
         />
       }
     >

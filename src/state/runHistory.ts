@@ -28,6 +28,7 @@ import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'r
 import type { RecentRun } from './readState';
 import { getOrgScope } from './savedRequests';
 import { stripHistoryRows } from '../engine/sensitiveHeaders';
+import { clearRunBodies, putRunBody } from './runBodies';
 import { usePersistedSettings } from '../host/usePersistedSettings';
 import { useHostSession } from '../host/HostContext';
 
@@ -37,21 +38,33 @@ export const MAX_HISTORY = 200;
 /** Runs a mode lists in its sidebar. */
 export const RECENT_SHOWN = 8;
 
-/** A run as a mode reports it; `addRun` stamps the id and time unless given. */
-export type NewRun = Omit<RecentRun, 'id' | 'ts'> & { id?: string; ts?: number };
+/**
+ * A run as a mode reports it; `addRun` stamps the id and time unless given.
+ * `body` is the response body: it's kept for this session only, to compare
+ * runs (#231), and never becomes part of the run or the history.
+ */
+export type NewRun = Omit<RecentRun, 'id' | 'ts'> & { id?: string; ts?: number; body?: unknown };
+
+/** `addRun`'s updater, carrying the body for the setter to keep. */
+export type RunUpdater = ((rs: RecentRun[]) => RecentRun[]) & {
+  runBody?: { modeId: string; id: string; body: unknown };
+};
 
 /**
  * The updater every mode hands its Recent runs setter after an Execute (#244):
  * the run goes first and the list keeps RECENT_SHOWN. What drops off the list
- * stays in the history.
+ * stays in the history. A `body` rides along: the setter (`useRecentRuns`)
+ * keeps it in memory under the environment it records the run in.
  */
-export const addRun =
-  (run: NewRun) =>
-  (rs: RecentRun[]): RecentRun[] =>
-    [{ ...run, id: run.id ?? `r-${Date.now()}`, ts: run.ts ?? Date.now() }, ...rs].slice(
-      0,
-      RECENT_SHOWN,
-    );
+export const addRun = (run: NewRun): RunUpdater => {
+  const { body, ...rest } = run;
+  const id = rest.id ?? `r-${Date.now()}`;
+  const ts = rest.ts ?? Date.now();
+  const updater: RunUpdater = (rs) => [{ ...rest, id, ts }, ...rs].slice(0, RECENT_SHOWN);
+  // No body (a 204) has nothing to compare.
+  if (body !== undefined && body !== null) updater.runBody = { modeId: rest.modeId, id, body };
+  return updater;
+};
 /** The history's share of storage (characters of JSON), well under the
  *  browser's ~5 M quota so the saved library always has room. */
 export const MAX_HISTORY_CHARS = 1_000_000;
@@ -204,6 +217,8 @@ export function recordRuns(runs: readonly RecentRun[], scope = getOrgScope()): v
 
 /** Remove every environment's history. */
 export function clearAllHistory(): void {
+  // This session's response bodies go too (#231).
+  clearRunBodies();
   if (writeTimer) clearTimeout(writeTimer);
   writeTimer = null;
   pending.clear();
@@ -280,6 +295,9 @@ export function useRecentRuns(
       // The mode's updater sees what it lists; what it drops stays in history.
       const shown = runsRef.current.slice(0, RECENT_SHOWN);
       const next = typeof action === 'function' ? action(shown) : action;
+      // A run's body (#231) goes with its history entry: the same environment.
+      const kept = typeof action === 'function' ? (action as RunUpdater).runBody : undefined;
+      if (kept) putRunBody(kept.modeId, kept.id, kept.body, scope);
       const merged = mergeRuns(runsRef.current, next);
       runsRef.current = merged;
       setRuns(merged);

@@ -1,12 +1,19 @@
 import { Button, Tooltip, tokens, Caption1, Spinner } from '@fluentui/react-components';
-import { Copy20Regular, Play20Filled, Open20Regular } from '@fluentui/react-icons';
+import {
+  BracesVariable20Regular,
+  Copy20Regular,
+  Play20Filled,
+  Open20Regular,
+} from '@fluentui/react-icons';
 import type { FC } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useStudioStyles } from '../primitives/styles';
 import { MethodPill } from '../primitives/MethodPill';
 import { AdvisoryDrawer } from '../primitives/AdvisoryDrawer';
 import { announce } from '../primitives/announce';
-import { toFixTitle, type Advisory } from '../primitives/advisories';
+import { adv, toFixTitle, type Advisory } from '../primitives/advisories';
+import { unknownVariablesMessage } from '../engine/variables';
+import { useEffectiveVariableMap, useVariables, type VariableUse } from '../host/requestVariables';
 import { ENV } from '../env/environment';
 import { UrlTokens } from './UrlTokens';
 import type { HttpMethod } from '../registry/requestTypes';
@@ -17,6 +24,7 @@ import { confirmWrite } from './confirmWrite';
 import { notify } from './dialogs';
 import { copyText } from './copy';
 import { useOpenAdvisoryNode } from './builderNav';
+import { RunOnBoth, type SendTo } from './compare/RunOnBoth';
 
 export interface UrlBarProps {
   method: HttpMethod;
@@ -61,21 +69,54 @@ export interface UrlBarProps {
    * Delete Job).
    */
   writeConfirm?: WriteConfirmSpec | null;
+  /**
+   * The `{{name}}` variables the request uses (#227), from the mode's
+   * `useResolvedState`. Shows a Variables button, and an undefined name
+   * blocks Execute.
+   */
+  variables?: VariableUse;
+  /**
+   * Run on both connections (#231): sends the request to one connection.
+   * Given, and with a second connection picked in ToolBox, a "Run on both"
+   * button sits beside Execute. A write (`writeConfirm` set) always asks
+   * first, naming both environments.
+   */
+  runOnBoth?: SendTo;
 }
 
 export function UrlBar({
   method,
   url,
-  disabledReason,
   executeVerb,
   executeIcon,
   onExecute,
   loading,
-  advisories,
   onAdvisoryFocus,
   bytes,
   writeConfirm,
+  variables,
+  runOnBoth,
+  disabledReason: modeDisabledReason,
+  advisories: modeAdvisories,
 }: UrlBarProps) {
+  // An undefined variable blocks Execute, listed with the mode's own blockers (#227).
+  const unknownVars = variables?.unknown ?? [];
+  const unknownMessage = unknownVars.length ? unknownVariablesMessage(unknownVars) : null;
+  const advisories =
+    unknownMessage !== null
+      ? [
+          adv.err(
+            'variables-unknown',
+            'validation',
+            unknownVars.length === 1 ? 'Undefined variable' : 'Undefined variables',
+            unknownMessage,
+          ),
+          ...(modeAdvisories ?? []),
+        ]
+      : modeAdvisories;
+  // Named first: a mode's own blocker ("not a valid GUID") is often just the
+  // undefined variable's consequence.
+  const disabledReason = unknownMessage ?? modeDisabledReason;
   const ExecIcon = executeIcon ?? Play20Filled;
   const s = useStudioStyles();
   // Open on an advisory: show the Builder, select the node, focus its field (#294).
@@ -111,12 +152,15 @@ export function UrlBar({
   // so a throw here is a bug in the mode's own code; log it rather than
   // leave an unhandled rejection.
   const busyRef = useRef(false);
+  // Run on both is sending (#231): Execute (and Ctrl+Enter) waits for it.
+  const [bothBusy, setBothBusy] = useState(false);
   // The latest props, read when Execute runs and again after the write
   // confirmation closes: the request can change, or become invalid, while the
   // dialog is open. Reading them through a ref also keeps `execute` (and the
   // Ctrl+Enter listener) from being rebuilt on every render, since modes pass
   // a new `writeConfirm` object each time.
   const latest = useRef({
+    bothBusy,
     loading,
     disabledReason,
     writeConfirm,
@@ -125,6 +169,7 @@ export function UrlBar({
     executeVerb,
   });
   latest.current = {
+    bothBusy,
     loading,
     disabledReason,
     writeConfirm,
@@ -141,7 +186,7 @@ export function UrlBar({
   }, []);
   const execute = useCallback(() => {
     const now = latest.current;
-    if (busyRef.current || now.loading || now.disabledReason) return;
+    if (busyRef.current || now.bothBusy || now.loading || now.disabledReason) return;
     busyRef.current = true;
     // Writes ask first (#241). The session is read now, not at render, so the
     // confirmation names the connection the request will actually use. The
@@ -237,6 +282,9 @@ export function UrlBar({
       >
         {((bytes ?? url.length) / 1024).toFixed(1)} KB
       </Caption1>
+      {variables && (variables.used.length > 0 || variables.unknown.length > 0) && (
+        <VariablesButton use={variables} />
+      )}
       {advisories && advisories.length > 0 && (
         <AdvisoryDrawer
           advisories={advisories}
@@ -249,6 +297,18 @@ export function UrlBar({
               ? () => executeWrapRef.current?.querySelector('button')?.focus()
               : undefined
           }
+        />
+      )}
+      {runOnBoth && (
+        <RunOnBoth
+          send={runOnBoth}
+          disabledReason={disabledReason}
+          loading={loading}
+          method={method}
+          writeConfirm={writeConfirm}
+          verb={executeVerb}
+          productionSafeMode={productionSafeMode}
+          onBusyChange={setBothBusy}
         />
       )}
       {/* A blocked Execute stays focusable (`disabledFocusable`) and a click,
@@ -278,7 +338,7 @@ export function UrlBar({
             appearance="primary"
             size="medium"
             onClick={execute}
-            disabled={(!!disabledReason || loading) && !blockedByAdvisories}
+            disabled={((!!disabledReason || loading) && !blockedByAdvisories) || bothBusy}
             disabledFocusable={blockedByAdvisories}
           >
             {executeVerb}
@@ -286,5 +346,41 @@ export function UrlBar({
         </Tooltip>
       </span>
     </footer>
+  );
+}
+
+/** The URL bar's Variables button: what the request uses, and a way to edit it (#227). */
+function VariablesButton({ use }: { use: VariableUse }) {
+  const { openDialog } = useVariables();
+  const map = useEffectiveVariableMap();
+  const lines = [
+    ...use.used.map((n) => {
+      const v = map.get(n);
+      return `{{${n}}} = ${v?.secret ? '•••• (secret)' : (v?.value ?? '')}`;
+    }),
+    ...use.unknown.map((n) => `{{${n}}} isn't defined`),
+  ];
+  const count = use.used.length + use.unknown.length;
+  return (
+    <Tooltip
+      content={
+        <span style={{ whiteSpace: 'pre-line', fontFamily: tokens.fontFamilyMonospace }}>
+          {lines.join('\n')}
+        </span>
+      }
+      relationship="description"
+      positioning="above"
+    >
+      <Button
+        icon={<BracesVariable20Regular />}
+        appearance="subtle"
+        size="small"
+        aria-label={`Variables: ${count} used. Edit variables`}
+        onClick={openDialog}
+        style={use.unknown.length ? { color: tokens.colorPaletteRedForeground1 } : undefined}
+      >
+        {count}
+      </Button>
+    </Tooltip>
   );
 }

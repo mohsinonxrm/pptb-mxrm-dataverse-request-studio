@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState, type ReactNode } from 'react';
+import { SaveAsVariableButton, suggestVariableName } from '../shell/SaveAsVariableButton';
 import {
   TabList,
   Tab,
@@ -44,6 +45,8 @@ import {
 import { noStatusAdvice } from './results/noStatusAdvice';
 import { ResultsGrid } from './results/ResultsGrid';
 import { ResultsCommandBar } from './results/ResultsCommandBar';
+import { ChangeTrackingBar } from './results/ChangeTrackingBar';
+import { deletedRowCount } from '../engine/changeTracking';
 import type { GridExportView } from './results/exportResults';
 import { usePersistedSettings } from '../host/usePersistedSettings';
 import { RecordDetailCard } from './detail/RecordDetailCard';
@@ -51,6 +54,7 @@ import type { WriteResultContext } from './results/WriteResultCard';
 import type { ExpandSpec } from '../editors/ExpandEditor';
 import type { OrderbySpec } from '../editors/OrderbyEditor';
 import { copyText } from '../shell/copy';
+import { TestsButton, useRequestTestRun } from '../shell/tests/RequestTests';
 import { ENV } from '../env/environment';
 import { useScopedEntities } from '../host/useScopedEntities';
 import {
@@ -95,6 +99,7 @@ export function ResultsView({
   onContinueLoadMore,
   onDismissLoadMoreNotice,
   writeContext,
+  afterWriteCard,
   preferredColumnOrder,
   method = 'GET',
   onEditFilter,
@@ -102,6 +107,8 @@ export function ResultsView({
   onUseEntitySet,
   notice,
   loading = false,
+  changeTracking,
+  onUseEtag,
 }: {
   result: ExecResult | null;
   table?: string;
@@ -142,6 +149,8 @@ export function ResultsView({
    * still get a meaningful confirmation card this way.
    */
   writeContext?: WriteResultContext;
+  /** Shown under the write's result card: Before and after (#231). */
+  afterWriteCard?: React.ReactNode;
   /**
    * Column-order hint forwarded to ResultsGrid. Modes whose projection
    * isn't expressed via $select (Predefined Query reads from layoutxml)
@@ -162,6 +171,23 @@ export function ResultsView({
   notice?: ReactNode;
   /** A run is in flight: Try again waits for it (#269). */
   loading?: boolean;
+  /**
+   * Change tracking (#233): the newest `@odata.deltaLink`, with Get changes.
+   * Kept when Get changes fails, so it can be tried again.
+   */
+  changeTracking?: {
+    deltaLink: string;
+    onGetChanges?: () => void;
+    gettingChanges?: boolean;
+    /** The results are a delta link's: the changes since the previous one. */
+    isDelta?: boolean;
+  };
+  /**
+   * Put a returned ETag into this mode's Precondition as If-Match (#225).
+   * The Headers tab offers it when the response has an `etag` header, or
+   * failing that a body `@odata.etag`. Without it, no button.
+   */
+  onUseEtag?: (etag: string) => void;
 }) {
   const [tab, setTab] = useState<ResultsTab>('data');
   // Grid-local UI state. We hoist it here (not inside ResultsGrid) so the
@@ -175,6 +201,8 @@ export function ResultsView({
   const [showFilterRow, setShowFilterRow] = useState(false);
   const s = useStudioStyles();
   useAnnounceResult(result);
+  // Request tests (#267): every response, whatever its shape or outcome.
+  const testRun = useRequestTestRun(result);
 
   if (!result) {
     return (
@@ -195,12 +223,19 @@ export function ResultsView({
   // modes (`writeContext` present) have operation-specific failure copy
   // baked into WriteResultCard (412 = "ETag stale" / "precondition failed",
   // 409 = duplicate-detect, etc.), so we fall through and let it render.
+  const changeBar = changeTracking && <ChangeTrackingBar {...changeTracking} />;
+  const testsButton = <TestsButton result={result} run={testRun} />;
+  const testsRow = <div style={{ display: 'flex', justifyContent: 'flex-end' }}>{testsButton}</div>;
+
   if (!result.ok && !writeContext) {
     // The notice stays above an error too: after a failed "Run without
-    // $filter" it's the only way to get the $filter back.
+    // $filter" it's the only way to get the $filter back. So does Get
+    // changes, with the delta link that failed, to try again.
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {notice}
+        {changeBar}
+        {testsRow}
         <ErrorState
           result={result}
           method={method}
@@ -214,7 +249,13 @@ export function ResultsView({
   }
 
   // Count only (#272): the body is the number of matching rows.
-  if (typeof result.body === 'number') return <CountResult result={result} count={result.body} />;
+  if (typeof result.body === 'number')
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {testsRow}
+        <CountResult result={result} count={result.body} />
+      </div>
+    );
 
   // 0 rows (#291): the grid's empty state offers the next step.
   const emptyActions = (onEditFilter || onRunWithoutFilter || requestUrl) && (
@@ -250,6 +291,8 @@ export function ResultsView({
   const nextLink = env?.['@odata.nextLink'];
   const hasMore = !!nextLink;
   const serverCount = readCount(result.body);
+  // A delta response's deleted rows (#233).
+  const deleted = deletedRowCount(result.body);
 
   const isGrid = tab === 'data' && mode !== 'single';
   // The summary at the top of every results view (#290)
@@ -264,6 +307,7 @@ export function ResultsView({
       total={serverCount?.count}
       totalCapped={serverCount?.limitExceeded === true}
       more={hasMore}
+      deleted={deleted || undefined}
     />
   );
 
@@ -273,16 +317,20 @@ export function ResultsView({
         style={{ display: 'flex', flexDirection: 'column', gap: 8, height: '100%', minHeight: 0 }}
       >
         {summary}
-        <TabList
-          selectedValue={tab}
-          onTabSelect={(_, d) => setTab(d.value as ResultsTab)}
-          size="small"
-          appearance="subtle"
-        >
-          <Tab value="data">{mode === 'single' ? 'Detail' : 'Grid'}</Tab>
-          <Tab value="json">JSON</Tab>
-          <Tab value="headers">Headers</Tab>
-        </TabList>
+        {changeBar}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <TabList
+            selectedValue={tab}
+            onTabSelect={(_, d) => setTab(d.value as ResultsTab)}
+            size="small"
+            appearance="subtle"
+          >
+            <Tab value="data">{mode === 'single' ? 'Detail' : 'Grid'}</Tab>
+            <Tab value="json">JSON</Tab>
+            <Tab value="headers">Headers</Tab>
+          </TabList>
+          <span style={{ marginLeft: 'auto' }}>{testsButton}</span>
+        </div>
         <div className={s.emptyState}>
           <DocumentSearch20Regular style={{ width: 48, height: 48, opacity: 0.5 }} />
           <Text size={400} weight="semibold">
@@ -311,6 +359,7 @@ export function ResultsView({
       }}
     >
       {summary}
+      {changeBar}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <TabList
           selectedValue={tab}
@@ -322,6 +371,7 @@ export function ResultsView({
           <Tab value="json">JSON</Tab>
           <Tab value="headers">Headers</Tab>
         </TabList>
+        <span style={{ marginLeft: 'auto' }}>{testsButton}</span>
       </div>
 
       {isGrid && (
@@ -401,6 +451,7 @@ export function ResultsView({
             writeContext ? (
               <Suspense fallback={<Spinner size="small" label="Loading the result…" />}>
                 <WriteResultCard result={result} ctx={writeContext} />
+                {afterWriteCard}
               </Suspense>
             ) : (
               <DetailPane body={result.body} table={table ?? ''} />
@@ -422,6 +473,14 @@ export function ResultsView({
               preferredColumnOrder={preferredColumnOrder}
               onViewChange={setGridView}
               emptyActions={emptyActions}
+              emptyText={
+                changeTracking?.isDelta
+                  ? {
+                      title: 'No changes',
+                      body: 'Nothing was created, updated or deleted since the previous delta link.',
+                    }
+                  : undefined
+              }
             />
           ))}
         {tab === 'json' && <JsonPane body={result.body} />}
@@ -430,6 +489,11 @@ export function ResultsView({
             headers={result.headers}
             status={result.status}
             statusText={result.statusText}
+            transport={result.transport}
+            batchHeaders={result.batchHeaders}
+            body={result.body}
+            onUseEtag={onUseEtag}
+            table={table}
           />
         )}
       </div>
@@ -522,53 +586,150 @@ function JsonPane({ body }: { body: unknown }) {
   );
 }
 
+/** The response's ETag: the `etag` header, else the row's `@odata.etag`. */
+export function responseEtag(
+  headers: Record<string, string>,
+  body: unknown,
+): { etag: string; from: 'header' | 'body' } | null {
+  const h = headers.etag?.trim();
+  if (h) return { etag: h, from: 'header' };
+  const b =
+    body && typeof body === 'object' && !Array.isArray(body)
+      ? (body as Record<string, unknown>)['@odata.etag']
+      : undefined;
+  return typeof b === 'string' && b.trim() ? { etag: b.trim(), from: 'body' } : null;
+}
+
+function HeaderLines({ lines }: { lines: [string, string][] }) {
+  return (
+    <div
+      style={{
+        display: 'grid',
+        gridTemplateColumns: '220px 1fr',
+        gap: 6,
+        fontFamily: tokens.fontFamilyMonospace,
+        fontSize: 12,
+      }}
+    >
+      {lines.map(([k, v]) => (
+        <span key={k} style={{ display: 'contents' }}>
+          <span style={{ color: tokens.colorBrandForeground1, fontWeight: 600 }}>{k}:</span>
+          <span style={{ color: tokens.colorNeutralForeground1, wordBreak: 'break-all' }}>{v}</span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function HeadersPane({
   headers,
   status,
   statusText,
+  transport,
+  batchHeaders,
+  body,
+  onUseEtag,
+  table,
 }: {
   headers: Record<string, string>;
   status: number;
   statusText: string;
+  transport?: 'batch';
+  batchHeaders?: Record<string, string>;
+  body?: unknown;
+  onUseEtag?: (etag: string) => void;
+  /** For the suggested variable name (#227 PR 4). */
+  table?: string;
 }) {
   const s = useStudioStyles();
+  const [usedEtag, setUsedEtag] = useState<string | null>(null);
   const lines = Object.entries(headers).filter(([, v]) => v !== '');
+  const outer = Object.entries(batchHeaders ?? {}).filter(([, v]) => v !== '');
   const responseLine = status ? `HTTP/1.1 ${status} ${statusText}` : statusText;
+  const etag = responseEtag(headers, body);
+  const muted = { display: 'block', color: tokens.colorNeutralForeground3 } as const;
   return (
-    <div className={s.inlineCard} style={{ padding: 16 }}>
-      <Caption1
-        style={{
-          display: 'block',
-          fontFamily: tokens.fontFamilyMonospace,
-          color: tokens.colorNeutralForeground3,
-          marginBottom: 8,
-        }}
-      >
+    <div
+      className={s.inlineCard}
+      style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}
+    >
+      <Caption1 style={{ ...muted, fontFamily: tokens.fontFamilyMonospace }}>
         {responseLine}
       </Caption1>
-      {lines.length === 0 && (
-        <Caption1 style={{ color: tokens.colorNeutralForeground3, fontStyle: 'italic' }}>
-          Response headers aren&apos;t exposed by the PPTB host, so none can be shown here.
+      {transport === 'batch' && (
+        <Caption1 style={muted}>
+          Sent through $batch: these are Dataverse&apos;s headers for this request, from its part of
+          the batch response.
         </Caption1>
       )}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: '220px 1fr',
-          gap: 6,
-          fontFamily: tokens.fontFamilyMonospace,
-          fontSize: 12,
-        }}
-      >
-        {lines.map(([k, v]) => (
-          <span key={k} style={{ display: 'contents' }}>
-            <span style={{ color: tokens.colorBrandForeground1, fontWeight: 600 }}>{k}:</span>
-            <span style={{ color: tokens.colorNeutralForeground1, wordBreak: 'break-all' }}>
-              {v}
-            </span>
-          </span>
-        ))}
-      </div>
+      {lines.length === 0 && (
+        <Caption1 style={{ color: tokens.colorNeutralForeground3, fontStyle: 'italic' }}>
+          {transport === 'batch'
+            ? 'Dataverse sent no headers for this request.'
+            : "Response headers aren't exposed by the PPTB host, so none can be shown here."}
+        </Caption1>
+      )}
+      {lines.length > 0 && <HeaderLines lines={lines} />}
+      {etag && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <Caption1 style={{ color: tokens.colorNeutralForeground2 }}>
+            ETag <code>{etag.etag}</code>
+            {etag.from === 'body' && (
+              <>
+                {' '}
+                (the row&apos;s <code>@odata.etag</code>)
+              </>
+            )}
+          </Caption1>
+          <SaveAsVariableButton
+            value={etag.etag}
+            suggestedName={suggestVariableName(table || 'record', 'etag')}
+            what="the ETag"
+          />
+        </div>
+      )}
+      {etag && onUseEtag && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <Button
+            size="small"
+            appearance="outline"
+            disabled={usedEtag === etag.etag}
+            onClick={() => {
+              onUseEtag?.(etag.etag);
+              setUsedEtag(etag.etag);
+            }}
+          >
+            Use as If-Match
+          </Button>
+          <Caption1 role="status" style={{ color: tokens.colorNeutralForeground2 }}>
+            {usedEtag === etag.etag ? (
+              <>
+                Precondition set: the next Send fails with 412 if the row has changed since{' '}
+                <code>{etag.etag}</code>.
+              </>
+            ) : etag.from === 'header' ? (
+              'Makes the next Send fail with 412 if the row has changed since this response.'
+            ) : (
+              <>
+                From the row&apos;s <code>@odata.etag</code>. Makes the next Send fail with 412 if
+                the row has changed since.
+              </>
+            )}
+          </Caption1>
+        </div>
+      )}
+      {outer.length > 0 && (
+        <>
+          <Caption1 style={{ ...muted, marginTop: 6, fontWeight: 600 }}>
+            From the $batch response
+          </Caption1>
+          <Caption1 style={muted}>
+            The batch&apos;s own headers that ToolBox passes on. The rate-limit counts are for
+            reading, not for pacing requests.
+          </Caption1>
+          <HeaderLines lines={outer} />
+        </>
+      )}
     </div>
   );
 }
@@ -704,6 +865,14 @@ function ErrorState({
               : result.status === 0
                 ? noStatusAdvice(err)
                 : 'Inspect the error message below for details.';
+  // #431: the 404 is for the impersonated user, not the record.
+  const caller = notSent || throttled ? undefined : result.impersonatedUserNotFound;
+  const impersonation = caller
+    ? {
+        title: 'Impersonated user not found',
+        advice: `The user you're impersonating (${caller}) wasn't found. Check the id in HTTP headers.`,
+      }
+    : null;
   // Any failure is 'danger', including a status the host didn't report (0).
   const kind: 'success' | 'danger' | 'warning' = !result.ok
     ? 'danger'
@@ -735,10 +904,10 @@ function ErrorState({
       >
         <Icon style={{ width: 48, height: 48, color: tokens.colorPaletteRedForeground1 }} />
         <Text size={500} weight="semibold">
-          {title}
+          {impersonation?.title ?? title}
         </Text>
         <Caption1 style={{ color: tokens.colorNeutralForeground2, maxWidth: 420 }}>
-          {advice}
+          {impersonation?.advice ?? advice}
         </Caption1>
         {sizeHint && (
           <Caption1 style={{ color: tokens.colorNeutralForeground1, maxWidth: 420 }}>

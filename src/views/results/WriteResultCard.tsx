@@ -20,6 +20,7 @@
 // Designed to render correctly for 200 / 201 / 204 success and also the
 // common 412 / 404 / 409 failure cases — same component, different copy.
 
+import { SaveAsVariableButton, suggestVariableName } from '../../shell/SaveAsVariableButton';
 import { Caption1, Badge, tokens, Button, Tooltip, mergeClasses } from '@fluentui/react-components';
 import {
   CheckmarkCircle20Filled,
@@ -253,12 +254,20 @@ export function WriteResultCard({ result, ctx }: WriteResultCardProps) {
             {family === 'success' &&
               ctx.returnRepresentation &&
               (ctx.operation === 'update' || ctx.operation === 'upsert') &&
+              // A $batch part passes the row back (#225); the typed update doesn't.
+              result.transport !== 'batch' &&
               !hasReturnedRecord && (
                 <Caption1 style={{ display: 'block', color: tokens.colorNeutralForeground3 }}>
                   You asked for return=representation, but ToolBox&apos;s update doesn&apos;t pass
                   the row back.{canRetrieve && ' Retrieve this record to see it.'}
                 </Caption1>
               )}
+            {/* How it was sent (#225): the status is the operation's own. */}
+            {result.transport === 'batch' && (
+              <Caption1 style={{ display: 'block', color: tokens.colorNeutralForeground3 }}>
+                Sent through $batch.
+              </Caption1>
+            )}
           </div>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
             <StatusPill
@@ -313,6 +322,15 @@ export function WriteResultCard({ result, ctx }: WriteResultCardProps) {
                 Copy ID
               </Button>
             </Tooltip>
+            {/* Keep the id for the next request (#227 PR 4). Not after a
+                delete: the row is gone. */}
+            {!(ctx.operation === 'delete' && !ctx.clearedColumn) && (
+              <SaveAsVariableButton
+                value={resolvedId}
+                suggestedName={suggestVariableName(ctx.table || 'record', 'id')}
+                what="the record ID"
+              />
+            )}
             {/* URL / Open suppressed for Delete success — the URL 404s
                 immediately after delete. For single-property "clear" the
                 row survives, so we keep them. */}
@@ -431,6 +449,9 @@ export function WriteResultCard({ result, ctx }: WriteResultCardProps) {
 // ──────────────────────────────────────────────────────────────
 // Narrative composition — short, accurate sentence per op + status
 // ──────────────────────────────────────────────────────────────
+const NOT_SENT = 'Not sent: ';
+const STALE_ETAG = 'precondition failed — the ETag is stale: the record has changed since then';
+
 function buildNarrative(
   ctx: WriteResultContext,
   result: ExecResult,
@@ -460,6 +481,15 @@ function buildNarrative(
         body: err?.message ?? 'Power Platform ToolBox rejected a request header.',
       };
     }
+    // DRS refused the request before sending it (a check in the executor
+    // or the bridge). The reason is the message; the status is DRS's own.
+    const notSent = err?.message?.startsWith(NOT_SENT) ? err.message.slice(NOT_SENT.length) : null;
+    if (notSent) {
+      return {
+        title: 'Not sent',
+        body: notSent.charAt(0).toUpperCase() + notSent.slice(1),
+      };
+    }
     // Service protection limits (#269): Dataverse refused the request
     // before running it, so the write wasn't applied.
     const throttled = serviceProtectionLimit(result);
@@ -470,18 +500,30 @@ function buildNarrative(
       };
     }
     if (result.status === 412) {
+      // 0x80060882 is a stale If-Match ETag whatever the operation: an
+      // Upsert sends one after "Use as If-Match" (#225).
       const why =
-        ctx.operation === 'upsert'
-          ? "precondition failed — the record's existence state didn't match your selection"
-          : ctx.operation === 'delete' || ctx.operation === 'update'
-            ? 'precondition failed — the ETag is stale (someone else changed the record)'
-            : 'precondition failed';
+        errCode === '0x80060882'
+          ? STALE_ETAG
+          : ctx.operation === 'upsert'
+            ? "precondition failed — the record's existence state didn't match your selection"
+            : ctx.operation === 'delete' || ctx.operation === 'update'
+              ? STALE_ETAG
+              : 'precondition failed';
       return { title: 'Operation rejected', body: why };
+    }
+    // #431: the 404 is for the impersonated user, not the record.
+    if (result.impersonatedUserNotFound) {
+      return {
+        title: 'Impersonated user not found',
+        body: `The user you're impersonating (${result.impersonatedUserNotFound}) wasn't found. Check the id in HTTP headers.`,
+      };
     }
     if (result.status === 404) {
       return {
         title: 'Record not found',
-        body: `No ${entityDisplay} record matched ${resolvedId ?? 'the supplied id'}.`,
+        // Only an alternate-key upsert has no id: its row is named by the key.
+        body: `No ${entityDisplay} record matched ${resolvedId ?? (ctx.operation === 'upsert' ? 'the alternate key' : 'the supplied id')}.`,
       };
     }
     if (result.status === 409) {
@@ -550,13 +592,13 @@ function buildNarrative(
             : null,
       };
     case 'upsert':
-      // Per the Web API docs: server returns 201 if it created, 204 if it
-      // updated. BUT — PPTB's `dataverseAPI.update()` resolves with `void`
-      // and our executor hardcodes 204, so we can't actually distinguish
-      // the two paths from inside DRS. Don't pretend we can.
-      //
-      // When status is unambiguous (e.g. 201, or 200 with body), we still
-      // use the precise wording; otherwise hedge with "completed".
+      // Per the Web API docs: with return=representation the server returns
+      // 201 if it created and 200 if it updated; without it, 204 either way.
+      // A GUID-keyed upsert goes through PPTB's `dataverseAPI.update()`,
+      // which resolves with `void`, so the executor reports 204 then too.
+      // An alternate-key upsert goes as a one-part $batch (#225) and carries
+      // the real status. Use the precise wording when the status says which
+      // path ran; otherwise hedge with "completed".
       if (result.status === 201) {
         return {
           title: `Upsert: created new ${entityDisplay}`,
@@ -565,6 +607,19 @@ function buildNarrative(
             : resolvedId
               ? `id ${resolvedId.slice(0, 8)}…`
               : null,
+        };
+      }
+      if (result.status === 200 && result.transport === 'batch') {
+        return {
+          title: `Upsert: updated ${entityDisplay}`,
+          body: name ? `Updated "${name}".` : resolvedId ? `id ${resolvedId.slice(0, 8)}…` : null,
+        };
+      }
+      if (result.transport === 'batch') {
+        // 204: Dataverse doesn't say whether it created or updated.
+        return {
+          title: `Upsert completed on ${entityDisplay}`,
+          body: 'Dataverse answers 204 whether it created or updated the row. Turn on return=representation in Prefer to tell which (201 created, 200 updated).',
         };
       }
       return {

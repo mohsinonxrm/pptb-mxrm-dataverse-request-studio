@@ -105,6 +105,7 @@ import {
 } from '../engine/bulkDeleteExecutor';
 import { copyText } from '../shell/copy';
 import { addRun, useRecentRuns } from '../state/runHistory';
+import { useResolvedState } from '../host/requestVariables';
 
 const MODE_ID = 'bulk-delete' as const;
 const GROUP = 'bulk' as const;
@@ -128,6 +129,11 @@ const defaults = (): Omit<BulkDeleteState, 'dirty'> => ({
 export function BulkDeleteMode({ themeMode }: { themeMode: ThemeMode }) {
   const type = findRequestType(MODE_ID);
   const [state, setState] = useState<BulkDeleteState>(() => ({ ...defaults(), dirty: new Set() }));
+  // Variables (#227): `sent` has every {{name}} resolved, for validation and
+  // Execute; `shown` keeps secrets as written, for the URL bar, Code tab and
+  // run history. Saved requests keep `state`, placeholders and all.
+  const vars = useResolvedState(state);
+  const { sent, shown } = vars;
   const { table: liveTable } = useLiveTable(state.table || null);
   // Every table, not just the pickers' scope: a saved request's table only
   // has to exist (#44).
@@ -152,11 +158,19 @@ export function BulkDeleteMode({ themeMode }: { themeMode: ThemeMode }) {
 
   const tbl = findTable(state.table);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-  const built = useMemo(() => buildBulkDelete(state), [state, liveTable]);
-  const { body, problems, deletesAll } = useMemo(
-    () => buildBulkDeleteBody(state, now),
+  const built = useMemo(() => buildBulkDelete(shown), [shown, liveTable]);
+  // The Code tab's body, with secrets as written.
+  const shownBody = useMemo(
+    () => buildBulkDeleteBody(shown, now),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- liveTable rebuilds the request once its metadata lands (#78)
-    [state, liveTable, now],
+    [shown, liveTable, now],
+  );
+  const { body } = shownBody;
+  // What's checked: the query problems and the delete-everything warning.
+  // `shownBody` changes when the live table lands, so this follows it.
+  const { problems, deletesAll } = useMemo(
+    () => (sent === shown ? shownBody : buildBulkDeleteBody(sent, now)),
+    [sent, shown, shownBody, now],
   );
   const ruleCount = useMemo(() => countRules(state.filter), [state.filter]);
 
@@ -170,7 +184,7 @@ export function BulkDeleteMode({ themeMode }: { themeMode: ThemeMode }) {
   // Execute blockers, as advisories with a way to the fix (#294).
   const advisories = firstBlocker([
     {
-      when: !state.table,
+      when: !sent.table,
       id: 'bd-table',
       title: 'Pick a target table first.',
       focusNode: 'target',
@@ -179,7 +193,7 @@ export function BulkDeleteMode({ themeMode }: { themeMode: ThemeMode }) {
     // Query problems are listed in the Query pane, above the filter.
     { when: problems.length > 0, id: 'bd-query', title: problems[0] ?? '', focusNode: 'filter' },
     {
-      when: state.headers.some((h) => h.enabled && !h.name),
+      when: sent.headers.some((h) => h.enabled && !h.name),
       id: 'bd-header-name',
       title: 'Fix empty header name.',
       focusNode: 'headers',
@@ -191,7 +205,7 @@ export function BulkDeleteMode({ themeMode }: { themeMode: ThemeMode }) {
   const onConfirmed = async () => {
     setConfirmOpen(false);
     setLoading(true);
-    const res = await executeBulkDelete(state, headerItemsToObject(state.headers, null));
+    const res = await executeBulkDelete(sent, headerItemsToObject(sent.headers, null));
     setResult(res);
     setJobId(res.ok ? jobIdFromResult(res.body) : null);
     setLoading(false);
@@ -217,13 +231,13 @@ export function BulkDeleteMode({ themeMode }: { themeMode: ThemeMode }) {
     setLastSavedHash(hashState(saved.state));
   };
   const onLoadSaved = (entry: SavedRequest) => {
-    if (entry.modeId !== MODE_ID) return;
+    if (entry.modeId !== MODE_ID) return false;
     const snap = entry.state as SerializedBulkDeleteState;
     if (entities.length > 0 && !entities.some((e) => e.logicalName === snap.table)) {
       setLoadError(
         `Can't load "${entry.name}": table '${snap.table}' isn't available in this environment.`,
       );
-      return;
+      return false;
     }
     setLoadError(null);
     setState(deserializeBulkDelete(snap, defaults()));
@@ -403,7 +417,7 @@ export function BulkDeleteMode({ themeMode }: { themeMode: ThemeMode }) {
   const codeInputs = {
     method: 'POST',
     built,
-    headers: headerItemsToObject(state.headers, null),
+    headers: headerItemsToObject(shown.headers, null),
     body: (body ?? {}) as Record<string, unknown>,
     entityLogical: built.entityLogical,
   };
@@ -434,6 +448,7 @@ export function BulkDeleteMode({ themeMode }: { themeMode: ThemeMode }) {
           onExecute={async () => setConfirmOpen(true)}
           advisories={advisories}
           onAdvisoryFocus={setActivePath}
+          variables={vars}
         />
       }
     >
@@ -458,7 +473,8 @@ export function BulkDeleteMode({ themeMode }: { themeMode: ThemeMode }) {
       </MainTabs>
       {confirmOpen && tbl && (
         <ConfirmDialog
-          state={state}
+          state={shown}
+          sent={sent}
           tbl={tbl}
           deletesAll={deletesAll}
           onCancel={() => setConfirmOpen(false)}
@@ -669,12 +685,16 @@ function NotifyPane({
 
 function ConfirmDialog({
   state,
+  sent,
   tbl,
   deletesAll,
   onCancel,
   onConfirm,
 }: {
+  /** What's shown: secrets as `{{name}}` (#227). */
   state: BulkDeleteState;
+  /** What's sent, every variable resolved: the count runs on it. */
+  sent: BulkDeleteState;
   tbl: TableMeta;
   deletesAll: boolean;
   onCancel: () => void;
@@ -687,7 +707,7 @@ function ConfirmDialog({
   const envHost = host.environmentUrl.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
   useEffect(() => {
     let cancelled = false;
-    void countMatching(state).then((c) => {
+    void countMatching(sent).then((c) => {
       if (!cancelled) setCount(c);
     });
     return () => {
