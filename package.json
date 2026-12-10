@@ -118,6 +118,9 @@
   "overrides": {
     "monaco-editor": {
       "dompurify": "3.5.1"
+    },
+    "@pptb/validate": {
+      "tar": "8.1.6"
     }
   }
 }
