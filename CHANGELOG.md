@@ -264,6 +264,21 @@ only the primary to work as before.
 [#429]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/429
 [#431]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/431
 
+## [1.7.1] - 2026-12-09
+
+A security fix to 1.7.0. Nothing else changes.
+
+### 🔒 Security
+
+- **DOMPurify 3.5.1 in the Monaco editor** ([#469]). A new advisory, rated
+  high, affects the DOMPurify that Monaco bundles, before 3.5.0: a
+  `SAFE_FOR_TEMPLATES` bypass, where template expressions reassemble when
+  sanitized output is parsed again (GHSA-hrxw-jjj6-2g2j, GHSA-qm7q-q8h9-jg8q).
+  DRS's override now resolves it to 3.5.1, and `npm audit --omit=dev` reports
+  0 again.
+
+[#469]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/469
+
 ## [1.7.0] - 2026-12-01
 
 A guided builder. Each request type says what it does and opens on its first
