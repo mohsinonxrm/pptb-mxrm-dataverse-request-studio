@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 🔧 Internal
+
+- **tar 8.1.6 in the release tooling** (Dependabot alerts 38–51). `tar` before
+  8 has a set of high advisories: PAX header injection, symlink escapes from
+  the extraction directory, and memory exhaustion (GHSA-mpg7-vg3p-wc3m,
+  GHSA-3wwj-8j6r-q339 and others). It comes in only through
+  `@pptb/types` → `@pptb/validate`, and no release of either has moved past
+  `tar` 7. So an override pins it to 8.1.6. `pptb-validate`'s CLI never
+  extracts an archive (`tar.x` is only in a helper it doesn't export), and it
+  loads and runs as before. The published package doesn't change.
+
 ## [1.8.0-beta.2] - 2026-12-09
 
 A security fix to 1.8.0-beta.1, the same one 1.7.1 makes. Nothing else
