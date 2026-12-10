@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.0-beta.2] - 2026-12-09
+
+A security fix to 1.8.0-beta.1, the same one 1.7.1 makes. Nothing else
+changes.
+
+Still a **prerelease** on the npm `beta` tag, with the gold Insider icon.
+It needs **Power Platform ToolBox 1.2.8 or later**.
+
+### 🔒 Security
+
+- **DOMPurify 3.5.1 in the Monaco editor** ([#469]). A new advisory, rated
+  high, affects the DOMPurify that Monaco bundles, before 3.5.0: a
+  `SAFE_FOR_TEMPLATES` bypass, where template expressions reassemble when
+  sanitized output is parsed again (GHSA-hrxw-jjj6-2g2j, GHSA-qm7q-q8h9-jg8q).
+  DRS's override now resolves it to 3.5.1, and `npm audit --omit=dev` reports
+  0 again. It shipped first in 1.7.1.
+
+[#469]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/469
+
+## [1.8.0-beta.1] - 2026-12-01
+
+The first 1.8.0 beta: requests you can reuse and check. It adds `{{variables}}`
+per environment and per request ([#227]), request tests and a collection runner
+([#267]), and importing Postman, Insomnia and Bruno collections ([#230]). You can
+compare two runs, run a request on a second connection, or see a row before and
+after a write ([#231]). Update one column, clear a column and Upsert by
+alternate key now run, with their response headers ([#225]). The Code tab adds
+C# SDK and PowerShell code ([#232]), and Retrieve Multiple adds change tracking
+([#233]).
+
+Still a **prerelease** on the npm `beta` tag, with the gold Insider icon.
+It needs **Power Platform ToolBox 1.2.8 or later**. When ToolBox launches DRS it
+now offers a second connection slot. The second connection is optional: pick
+only the primary to work as before.
+
 ### ✨ Added
 
 - **Compare runs** ([#231]). Once a mode has two runs from this session,
@@ -247,6 +282,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#233]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/233
 [#429]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/429
 [#431]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/431
+
+## [1.7.1] - 2026-12-09
+
+A security fix to 1.7.0. Nothing else changes.
+
+### 🔒 Security
+
+- **DOMPurify 3.5.1 in the Monaco editor** ([#469]). A new advisory, rated
+  high, affects the DOMPurify that Monaco bundles, before 3.5.0: a
+  `SAFE_FOR_TEMPLATES` bypass, where template expressions reassemble when
+  sanitized output is parsed again (GHSA-hrxw-jjj6-2g2j, GHSA-qm7q-q8h9-jg8q).
+  DRS's override now resolves it to 3.5.1, and `npm audit --omit=dev` reports
+  0 again.
+
+[#469]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/469
 
 ## [1.7.0] - 2026-12-01
 
