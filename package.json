@@ -1,6 +1,6 @@
 {
   "name": "@mohsinonxrm/pptb-dataverse-request-studio",
-  "version": "1.8.0-beta.2",
+  "version": "1.8.0",
   "publishConfig": {
     "access": "public"
   },
@@ -56,7 +56,7 @@
   "configurations": {
     "repository": "https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio",
     "website": "https://dataverserequest.studio",
-    "readmeUrl": "https://raw.githubusercontent.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/refs/heads/release/1.8/README.md"
+    "readmeUrl": "https://raw.githubusercontent.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/refs/heads/main/README.md"
   },
   "files": [
     "dist",
@@ -118,6 +118,9 @@
   "overrides": {
     "monaco-editor": {
       "dompurify": "3.5.1"
+    },
+    "@pptb/validate": {
+      "tar": "8.1.6"
     }
   }
 }

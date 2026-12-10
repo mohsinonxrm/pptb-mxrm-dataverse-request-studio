@@ -7,6 +7,103 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-09
+
+Requests you can reuse and check. `{{variables}}` per environment and per
+request ([#227]), request tests and a collection runner ([#267]), and imports
+of Postman, Insomnia and Bruno collections ([#230]). You can compare two runs,
+run a request on a second connection, or see a row before and after a write
+([#231]). Update one column, clear a column and Upsert by alternate key now
+run, with their response headers ([#225]). The Code tab adds C# SDK and
+PowerShell code ([#232]), and Retrieve Multiple adds change tracking
+([#233]).
+
+It was iterated through `1.8.0-beta.1` and `1.8.0-beta.2` (detailed below).
+Each tag was checked in Power Platform ToolBox 1.2.8 against a live
+environment first. It includes 1.7.1's security fix.
+
+It needs **Power Platform ToolBox 1.2.8 or later**. When ToolBox launches DRS
+it offers a second connection slot. The second connection is optional: pick
+only the primary to work as before.
+
+### ✨ Added
+
+- **Request variables** ([#227]): `{{name}}` in ids, values, headers and
+  bodies. Values are kept per environment or saved with the request, and can
+  be secret. **Save as variable** takes a returned id or ETag, and collection
+  exports keep the placeholders.
+- **Request tests and a collection runner** ([#267]): declarative checks on the
+  status, time, body and headers after every Execute, and **Set a variable**
+  from a response. **Run…** in the Saved library runs the checked requests in
+  order, with a report you can copy as Markdown.
+- **Import Postman, Insomnia and Bruno collections** ([#230]) into the Saved
+  library. Imports also open `$ref`, function calls and single-column
+  updates.
+- **Compare runs, Run on both connections, and Before and after** ([#231]).
+- **Update one column, clear a column, and Upsert by alternate key run**
+  ([#225]) through ToolBox's `$batch`, with Dataverse's real status. Their
+  **Headers** tab shows the response headers, and **Use as If-Match** takes the
+  returned ETag.
+- **C# SDK and PowerShell (Xrm) code** in the Code tab ([#232]).
+- **Change tracking in Retrieve Multiple** ([#233]), with **Get changes** from
+  the delta link.
+
+### 🐛 Fixed since 1.7.1
+
+The fixes listed under `1.8.0-beta.1` below ([#225], [#227], [#230], [#429],
+[#431], [#456], [#459]).
+
+### 🔒 Security
+
+- **DOMPurify 3.5.1 in the Monaco editor** ([#469]), as in 1.7.1 and
+  `1.8.0-beta.2`.
+
+### 🔧 Internal
+
+- **tar 8.1.6 in the release tooling** (Dependabot alerts 38–51). `tar` before
+  8 has a set of high advisories: PAX header injection, symlink escapes from
+  the extraction directory, and memory exhaustion (GHSA-mpg7-vg3p-wc3m,
+  GHSA-3wwj-8j6r-q339 and others). It comes in only through
+  `@pptb/types` → `@pptb/validate`, and no release of either has moved past
+  `tar` 7. So an override pins it to 8.1.6. `pptb-validate`'s CLI never
+  extracts an archive (`tar.x` is only in a helper it doesn't export), and it
+  loads and runs as before. The published package doesn't change.
+
+### ⚠️ Known issues
+
+- **Impersonation on `$batch` requests:** ToolBox's own impersonation setting
+  doesn't reach the requests DRS sends through `$batch` (the three [#225]
+  shapes and the collection runner). The `MSCRMCallerID` / `CallerObjectId`
+  headers do.
+- **Throttling:** ToolBox doesn't pass Dataverse's `Retry-After` through, so a
+  429 can't say how long to wait ([#361]).
+- **`$batch` continue-on-error:** ToolBox's `$batch` response parser fails when
+  a failed request is followed by more requests. DRS explains it and suggests
+  putting requests that might fail last ([#198]).
+- **Execute modes on very large environments:** a `$metadata` document over
+  16 MB can't load on ToolBox versions without
+  [PowerPlatformToolBox/desktop-app#737](https://github.com/PowerPlatformToolBox/desktop-app/pull/737).
+  DRS explains the limit ([#79]).
+- **Binary modes** (file / image / attachment) compose the request and its
+  code, but Execute returns 501 because ToolBox doesn't expose those
+  operations.
+
+[#79]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/79
+[#198]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/198
+[#225]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/225
+[#227]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/227
+[#230]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/230
+[#231]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/231
+[#232]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/232
+[#233]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/233
+[#267]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/267
+[#361]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/361
+[#429]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/429
+[#431]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/431
+[#456]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/456
+[#459]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/459
+[#469]: https://github.com/mohsinonxrm/pptb-mxrm-dataverse-request-studio/issues/469
+
 ## [1.8.0-beta.2] - 2026-12-09
 
 A security fix to 1.8.0-beta.1, the same one 1.7.1 makes. Nothing else
